@@ -30,6 +30,12 @@ classifiers = [
 ]
 dependencies = []
 
+[project.urls]
+Homepage = "https://github.com/nickaustinlee/mac-migration-buddy"
+Repository = "https://github.com/nickaustinlee/mac-migration-buddy"
+Issues = "https://github.com/nickaustinlee/mac-migration-buddy/issues"
+Changelog = "https://github.com/nickaustinlee/mac-migration-buddy/blob/main/CHANGELOG.md"
+
 [project.scripts]
 migration-buddy = "mac_migration_buddy.cli:main"
 mac-migration-buddy = "mac_migration_buddy.cli:main"

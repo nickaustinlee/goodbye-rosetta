@@ -72,7 +72,7 @@ Allocation begins the rental clock, including boot time. The launcher uses one i
 | 24h01 onward | First eligible release attempt on the next scheduler tick. Repeat each minute until EC2 confirms release. Verify tagged leftovers, collect the final status and close the stack. |
 
 ```bash
-# Hands-off: wait for SSM Online -> run smoke -> run full 13-stage battery -> collect results
+# Hands-off: wait for SSM Online -> run smoke -> run full 16-stage battery -> collect results
 python3 lab.py auto --accept-rosetta-license --collect-dir ../../lab-results/auto-run
 
 # Or run individual suites manually:
@@ -80,9 +80,11 @@ python3 lab.py status
 python3 lab.py test smoke
 # After a final smoke PASS, and only with permission to accept Apple's Rosetta license:
 python3 lab.py test migration --accept-rosetta-license
-# Full expanded 13-stage battery (adds Universal+Intel helper, forced Rosetta, LaunchAgent,
+# Full expanded 16-stage battery (adds Universal+Intel helper, forced Rosetta, LaunchAgent,
 # live P_TRANSLATED parent chain, untapped Cellar dir, --save-script --dry-run, user plugin
-# rollback+delete lifecycle, shell conflict preservation, and brew services JSON check):
+# rollback+delete lifecycle, shell conflict preservation, brew services JSON check,
+# root-owned /opt/vagrant quarantine/rollback/--sudo-vagrant purge, active 0444 git-pack
+# rollback delete, and /usr/local/var/mysql backup warning & quarantine exclusion):
 python3 lab.py test battery --accept-rosetta-license
 # To test a subsequent local patch during the same rental:
 python3 lab.py test battery --accept-rosetta-license --refresh
@@ -98,7 +100,7 @@ aws ssm get-command-invocation --command-id "$COMMAND_ID" --instance-id "$INSTAN
 ### Pass criteria
 
 - Smoke runs the isolated application tests and saves a fresh redacted inventory. The automated migration adds a synthetic filesystem recovery drill with a deliberate conflict, retry and repeated restore.
-- The `battery` mode runs the full migration suite **plus** 6 additional real-macOS edge-case stages: (1) real Universal `.app` (`lipo -create`) with embedded Intel `LoginItem`, forced-Rosetta `LSArchitecturePriority`, User `LaunchAgent`, and a live running `x86_64` process spawning a Universal child to verify kernel `P_TRANSLATED` + parent tracing; (2) an orphaned untapped `/usr/local/Cellar` directory to verify `homebrew: complete` coverage and manual review surfacing; (3) `--skip-formula` exclusion and live execution of the exported Bash launcher (`--save-script`) in `--dry-run` mode; (4) full `apply` → `rollback list/verify/restore` → `rollback delete` lifecycle on a backdated `~/Library/Frameworks/*.framework`; (5) post-migration `~/.zshrc` edit conflict preservation and purge refusal; and (6) `brew services list --json` compatibility.
+- The `battery` mode runs the full migration suite **plus** 9 additional real-macOS edge-case stages: (1) real Universal `.app` (`lipo -create`) with embedded Intel `LoginItem`, forced-Rosetta `LSArchitecturePriority`, User `LaunchAgent`, and a live running `x86_64` process spawning a Universal child to verify kernel `P_TRANSLATED` + parent tracing; (2) an orphaned untapped `/usr/local/Cellar` directory to verify `homebrew: complete` coverage and manual review surfacing; (3) `--skip-formula` exclusion and live execution of the exported Bash launcher (`--save-script`) in `--dry-run` mode; (4) full `apply` → `rollback list/verify/restore` → `rollback delete` lifecycle on a backdated `~/Library/Frameworks/*.framework`; (5) post-migration `~/.zshrc` edit conflict preservation and purge refusal; (6) `brew services list --json` compatibility; (7) root-owned `/opt/vagrant` + `/usr/local/bin/vagrant` quarantine, rollback, refusal without `--sudo-vagrant`, and deletion with `--sudo-vagrant`; (8) `rollback delete` on restored Homebrew sessions and an active quarantine containing packed read-only `0444` Git objects; and (9) `/usr/local/var/mysql` backup warning detection and quarantine exclusion.
 - The migration installs Rosetta and an Intel Homebrew fixture with jq and tree. It builds and executes an x86_64 app, creates a nested link, a sentinel data file and a simple shell override. It refuses an unfamiliar Intel installation or unrelated automated work. The official Homebrew installer and its dependencies are live downloads on the guest.
 - Dry-run fingerprints must match. The first real apply keeps Intel available. Native tools must work directly and in a new zsh login session. The second apply must recognize already installed packages, quarantine Intel and preserve the sentinel.
 - The comparison must resolve Intel Homebrew. An incomplete comparison cannot earn a final PASS. Both recovery journals must verify before and after restoring newest first. Selected original directories, links, shell files and sentinel fingerprints must match and Intel jq must run again. Restored Intel fixtures and native packages remain for repeat tests.

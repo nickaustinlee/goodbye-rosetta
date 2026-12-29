@@ -1,0 +1,22 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  unit-tests:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run core unit tests (Apple system Python)
+        run: /usr/bin/python3 -B -m unittest discover -s tests -v
+      - name: Run offline lab unit tests
+        run: /usr/bin/python3 -B -m unittest discover -s infrastructure/aws-mac -p "test_*.py" -v
+      - name: Verify CLI launcher help & syntax
+        run: |
+          ./migration-buddy --version
+          ./migration-buddy --help > /dev/null
+          /usr/bin/python3 -m py_compile integration-tests/run.py
