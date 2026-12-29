@@ -109,6 +109,8 @@ class ApplyExecutor:
             print(f"  {self.c_dim}[DRY RUN] {' '.join(cmd)}{self.c_reset}")
             return 0
         proc = subprocess.run(cmd, env=env, check=False)
+        if proc.returncode in (-2, 130):
+            raise KeyboardInterrupt
         return proc.returncode
 
     def _download_and_run_script(

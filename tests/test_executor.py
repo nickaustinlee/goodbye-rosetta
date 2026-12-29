@@ -355,6 +355,11 @@ class ExecutorTests(unittest.TestCase):
         self.interact.assert_not_called()
         self.assertIn("unreadable", self.output.getvalue())
 
+    def test_sigint_from_interactive_child_stops_batch_immediately(self):
+        with patch("subprocess.run", return_value=type("P", (), {"returncode": 130})()):
+            with self.assertRaises(KeyboardInterrupt):
+                ex.ApplyExecutor._run_interactive(self.app, ["/opt/homebrew/bin/brew", "install", "--formula", "jq"])
+
     def test_service_stop_success_with_active_services_is_failure(self):
         self.run.side_effect = lambda cmd, **kw: (
             (0, '[{"name":"db","status":"started","running":true}]', "")
