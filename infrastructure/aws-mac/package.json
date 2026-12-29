@@ -1,0 +1,11 @@
+{
+  "dependencies": {
+    "aws-cdk": "2.1153.0",
+    "aws-cdk-lib": "2.280.0",
+    "constructs": "10.8.1"
+  },
+  "private": true,
+  "scripts": {
+    "test": "/usr/bin/python3 -B -W error test_lab.py && cdk synth --strict --no-lookups --no-notices --no-version-reporting --quiet && node check-template.js"
+  }
+}

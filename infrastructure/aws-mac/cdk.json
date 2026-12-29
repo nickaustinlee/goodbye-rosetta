@@ -1,0 +1,1 @@
+{"app":"node app.js","versionReporting":false,"context":{"@aws-cdk/aws-s3:serverAccessLogsUseBucketPolicy":true}}
