@@ -6,7 +6,7 @@
 [![Unit Tests](https://img.shields.io/badge/unit%20tests-91%20core%20%2B%2016%20lab%20PASS-brightgreen)](TESTING.md)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
-**The developer-friendly migration buddy for Apple's upcoming Rosetta 2 deprecation.**
+**The developer-friendly migration buddy for Apple's upcoming Rosetta 2 deprecation — turning an error-prone, hours-long developer migration on Mac into a few safe, reversible CLI commands.**
 
 Apple is phasing out general-purpose **Rosetta 2** support in **macOS 28** (with macOS 27 as the final full grace period). While Apple's built-in *Intel-based Apps* list only surfaces basic GUI `.app` bundles, developers usually have a much deeper Intel footprint hiding underneath — **Intel Homebrew (`/usr/local`)**, shell `PATH` overrides, `node`/`python`/Vagrant/Conda/`pyenv` toolchains, Universal apps inheriting Rosetta from an Intel parent process, `LaunchAgents`, and legacy plugins.
 
