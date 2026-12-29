@@ -419,6 +419,10 @@ class ApplyExecutor:
             return Result.SKIPPED
         env = os.environ.copy()
         env["PATH"] = f"/opt/homebrew/bin:/opt/homebrew/sbin:{env.get('PATH', '')}"
+        # User already confirmed the batch install above; suppress Homebrew 5.x's
+        # per-formula interactive ask prompt and redundant auto-updates mid-batch.
+        env.setdefault("HOMEBREW_NO_ASK", "1")
+        env.setdefault("HOMEBREW_NO_AUTO_UPDATE", "1")
         required = {p.rsplit("/", 1)[0] for group in missing.values() for p in group if "/" in p}
         if required:
             present = set() if self.dry_run else set(self._command([str(ARM_BREW), "tap"]).splitlines())
@@ -560,8 +564,12 @@ class ApplyExecutor:
                                                            "--forget", "com.vagrant.vagrant"]):
             return Result.FAILED
         if choice == "1":
+            env = os.environ.copy()
+            env["PATH"] = f"/opt/homebrew/bin:/opt/homebrew/sbin:{env.get('PATH', '')}"
+            env.setdefault("HOMEBREW_NO_ASK", "1")
+            env.setdefault("HOMEBREW_NO_AUTO_UPDATE", "1")
             for args in (["tap", "hashicorp/tap"], ["install", "hashicorp/tap/hashicorp-vagrant"]):
-                if self._run_interactive([str(ARM_BREW)] + args):
+                if self._run_interactive([str(ARM_BREW)] + args, env=env):
                     return Result.FAILED
             if not self.dry_run:
                 installed = self._installed(ARM_BREW)

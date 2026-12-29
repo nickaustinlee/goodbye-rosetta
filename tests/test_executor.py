@@ -252,8 +252,10 @@ class ExecutorTests(unittest.TestCase):
             if args[1] == "tap":
                 self.native_taps.append(args[-1])
             elif args[1:3] == ["install", "--formula"]:
+                self.assertEqual(kw["env"].get("HOMEBREW_NO_ASK"), "1")
                 self.installed += "\n" + args[-1]
             elif args[1:3] == ["install", "--cask"]:
+                self.assertEqual(kw["env"].get("HOMEBREW_NO_ASK"), "1")
                 self.native_casks.append(args[-1])
             return 0
         self.interact.side_effect = install
