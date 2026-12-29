@@ -332,3 +332,30 @@ class ReportingTests(unittest.TestCase):
             self.assertIsNone(audit._inspect_app(app))
         self.assertEqual(coverage["applications"], "complete")
         self.assertEqual(warnings[0]["path"], str(app))
+
+    def test_intel_data_dirs_discovers_future_db_versions_dynamically(self):
+        def fake_path(name):
+            return self.home / str(name).lstrip("/")
+        for rel in (
+            "var/mysql",
+            "var/mysql@8.4",
+            "var/mariadb",
+            "var/postgresql@18",
+            "var/postgresql@21",
+            "var/mongodb",
+            "var/db/redis",
+            "var/homebrew",
+            "var/log",
+        ):
+            fake_path("/usr/local/" + rel).mkdir(parents=True)
+        with patch.object(audit, "Path", side_effect=fake_path):
+            found = audit._detect_intel_data_dirs()
+        self.assertEqual(found, [
+            "/usr/local/var/db/redis",
+            "/usr/local/var/mariadb",
+            "/usr/local/var/mongodb",
+            "/usr/local/var/mysql",
+            "/usr/local/var/mysql@8.4",
+            "/usr/local/var/postgresql@18",
+            "/usr/local/var/postgresql@21",
+        ])

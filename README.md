@@ -3,7 +3,7 @@
 [![macOS Apple Silicon](https://img.shields.io/badge/macOS-Apple%20Silicon%20(arm64)-000000?logo=apple&logoColor=white)](#requirements)
 [![Python 3.9+ Zero Dependencies](https://img.shields.io/badge/python-3.9%2B%20(zero%20dependencies)-3776AB?logo=python&logoColor=white)](#quick-start)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-90%20unit%20%2B%2016%20live%20macOS%20stages-brightgreen)](#validation--testing)
+[![Tests](https://img.shields.io/badge/tests-91%20unit%20%2B%2016%20live%20macOS%20stages-brightgreen)](#validation--testing)
 
 **Assess your Apple Silicon Mac for Intel (`x86_64`) / Rosetta 2 dependencies and safely migrate to native ARM64 software with a Terraform-style `plan` → `apply` → `rollback` → `verify` workflow.**
 
@@ -271,7 +271,7 @@ Run `./migration-buddy rollback list`, then restore sessions **newest first** (f
 
 `mac-migration-buddy` is verified at two levels:
 
-1. **Isolated regression suite (90 unit tests + 16 lab tests):** Runs locally in <1s using temporary directories, synthetic Mach-O binaries, and fault-injection mocks (interrupted moves, corrupt trees, shell conflicts, lock contention, root-owned parents, Bash syntax validation):
+1. **Isolated regression suite (91 unit tests + 16 lab tests):** Runs locally in <1s using temporary directories, synthetic Mach-O binaries, and fault-injection mocks (interrupted moves, corrupt trees, shell conflicts, lock contention, root-owned parents, Bash syntax validation):
    ```bash
    /usr/bin/python3 -B -m unittest discover -s tests -v
    ```
@@ -296,7 +296,7 @@ mac-migration-buddy/
 │   ├── report.py                # Terminal & Markdown renderers
 │   ├── cli.py                   # CLI entrypoint (`plan`, `apply`, `rollback`, `verify`)
 │   └── utils.py                 # Subprocess, plist, Homebrew inventory & home-redaction helpers
-├── tests/                       # 90 isolated unit & recovery fault-injection tests
+├── tests/                       # 91 isolated unit & recovery fault-injection tests
 ├── integration-tests/           # 16-stage live macOS integration battery (disposable guest only)
 └── infrastructure/aws-mac/      # Optional CDK watchdog & disposable EC2 Mac test harness
 ```

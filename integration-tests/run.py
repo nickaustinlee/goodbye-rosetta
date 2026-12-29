@@ -579,29 +579,36 @@ def active_git_quarantine_purge(restored_sessions):
 
 
 def local_data_dir_protection():
-    """Verify /usr/local/var/mysql triggers database backup warning and is excluded from Homebrew quarantine."""
+    """Verify /usr/local/var/mysql & future postgresql@18 trigger warnings and stay excluded from quarantine."""
     from mac_migration_buddy.quarantine import QuarantineSession, INTEL_BREW_DIRS, INTEL_BREW_SYMLINK_PARENTS
 
     mysql_dir = INTEL / "var/mysql"
-    check(not os.path.lexists(mysql_dir), "Unexpected pre-existing /usr/local/var/mysql")
+    pg18_dir = INTEL / "var/postgresql@18"
+    check(not os.path.lexists(mysql_dir) and not os.path.lexists(pg18_dir),
+          "Unexpected pre-existing local DB dirs")
     try:
         mysql_dir.mkdir(parents=True)
         (mysql_dir / "ibdata1").write_bytes(b"synthetic mysql table\n")
+        pg18_dir.mkdir(parents=True)
+        (pg18_dir / "PG_VERSION").write_text("18\n")
         command(*CLI, "plan", "--fast", "--json", OUT / "mysql-warning.json")
         data = json.loads((OUT / "mysql-warning.json").read_text())
-        check("/usr/local/var/mysql" in data["audit"]["homebrew"]["intel_data_dirs"],
-              "Missing /usr/local/var/mysql in intel_data_dirs")
+        detected = set(data["audit"]["homebrew"]["intel_data_dirs"])
+        check({"/usr/local/var/mysql", "/usr/local/var/postgresql@18"}.issubset(detected),
+              f"Missing expected DB dirs in intel_data_dirs: {detected}")
         retire_step = next(s for s in data["plan"]["automated_steps"] if s["id"] == "uninstall_intel_homebrew")
-        check("/usr/local/var/mysql" in retire_step["details"]["data_dirs"]
+        check({"/usr/local/var/mysql", "/usr/local/var/postgresql@18"}.issubset(set(retire_step["details"]["data_dirs"]))
               and "WARNING: local data dir(s) detected" in retire_step["summary"],
               "Missing database backup warning in uninstall_intel_homebrew step")
         session = QuarantineSession(root=ROOT / "data-dir-check", dry_run=True)
         links, dirs = session._intel_paths(INTEL_BREW_DIRS, INTEL_BREW_SYMLINK_PARENTS)
-        check(all(mysql_dir != p and mysql_dir not in p.parents for p in links + dirs),
-              "/usr/local/var/mysql was unexpectedly included in Intel Homebrew quarantine paths!")
+        for db_dir in (mysql_dir, pg18_dir):
+            check(all(db_dir != p and db_dir not in p.parents for p in links + dirs),
+                  f"{db_dir} was unexpectedly included in Intel Homebrew quarantine paths!")
     finally:
-        if mysql_dir.exists():
-            shutil.rmtree(mysql_dir)
+        for db_dir in (mysql_dir, pg18_dir):
+            if db_dir.exists():
+                shutil.rmtree(db_dir)
 
 
 def suite():

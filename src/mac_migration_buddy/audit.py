@@ -24,16 +24,31 @@ from .utils import (
 
 P_TRANSLATED = 0x00020000  # sys/proc.h: process is executing under Rosetta 2
 
-COMMON_DATA_DIRS = (
-    "/usr/local/var/mysql",
-    "/usr/local/var/postgres",
-    "/usr/local/var/postgresql@14",
-    "/usr/local/var/postgresql@15",
-    "/usr/local/var/postgresql@16",
-    "/usr/local/var/postgresql@17",
-    "/usr/local/var/mongodb",
-    "/usr/local/var/db/redis",
-)
+DATA_DIR_PREFIXES = ("mysql", "mariadb", "postgres", "mongodb", "redis")
+
+
+def _detect_intel_data_dirs() -> List[str]:
+    """Discover local database data directories under /usr/local/var regardless of version."""
+    found: Set[str] = set()
+    var_dir = Path("/usr/local/var")
+    if var_dir.is_dir():
+        try:
+            for entry in var_dir.iterdir():
+                if not entry.is_dir() or entry.is_symlink():
+                    continue
+                low = entry.name.lower()
+                if any(
+                    low == p
+                    or low.startswith((p + "@", p + "-", p + "_"))
+                    or (p == "postgres" and low.startswith("postgresql"))
+                    for p in DATA_DIR_PREFIXES
+                ):
+                    found.add(f"/usr/local/var/{entry.name}")
+        except OSError:
+            pass
+    if Path("/usr/local/var/db/redis").is_dir():
+        found.add("/usr/local/var/db/redis")
+    return sorted(found)
 
 
 # ---------------------------------------------------------------------------
@@ -955,9 +970,7 @@ def audit_homebrew() -> Dict[str, Any]:
             except ValueError as exc:
                 mark_incomplete()
                 scan_warning(intel_brew, str(exc))
-            result["intel_data_dirs"] = [
-                d for d in COMMON_DATA_DIRS if Path(d).is_dir()
-            ]
+            result["intel_data_dirs"] = _detect_intel_data_dirs()
 
     # Check MacPorts (/opt/local/bin/port)
     macports_tclsh = Path("/opt/local/libexec/macports/bin/tclsh8.6")

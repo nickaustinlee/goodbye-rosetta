@@ -641,7 +641,7 @@ class ApplyExecutor:
         else:
             env = os.environ.copy()
             env["PATH"] = f"/usr/local/bin:{env.get('PATH', '')}"
-            if self._download_and_run_script(HOMEBREW_UNINSTALL_URL, "-x86_64", ["--path=/usr/local"], env):
+            if self._download_and_run_script(HOMEBREW_UNINSTALL_URL, "-arm64", ["--path=/usr/local"], env):
                 return Result.FAILED
         if not self.dry_run and (INTEL_BREW.exists() or INTEL_BREW.is_symlink()):
             raise RuntimeError("Intel Homebrew entry point remains. Check the session.")
