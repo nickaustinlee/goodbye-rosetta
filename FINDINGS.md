@@ -1,6 +1,6 @@
 # Mac Migration Buddy review findings
 
-> **Live hardware validation update (Dec 29, 2026):** The *"Remaining validation"* below has since been executed on a disposable Apple Silicon Mac (`mac2.metal`, macOS 26.7.4 / Build `25G429`) via the 16-stage integration battery in [`integration-tests/run.py`](integration-tests/run.py) (**16/16 PASS**, plus **91/91** unit tests). Three real-world issues discovered on live hardware (root-owned `/usr/local` quarantine/rollback, Homebrew 5.x disabled `brew bundle dump --describe`, and `NOPASSWD` sudo preflight) were fixed and covered by regression tests — see [`CHANGELOG.md`](CHANGELOG.md) for details.
+> **Live hardware validation update (Dec 29, 2026):** The *"Remaining validation"* below has since been executed on a disposable Apple Silicon Mac (`mac2.metal`, macOS 26.7.4 / Build `25G429`) via the 16-stage integration battery in [`integration-tests/run.py`](integration-tests/run.py) (**16/16 PASS**, plus **93/93** unit tests). Three real-world issues discovered on live hardware (root-owned `/usr/local` quarantine/rollback, Homebrew 5.x disabled `brew bundle dump --describe`, and `NOPASSWD` sudo preflight) were fixed and covered by regression tests — see [`CHANGELOG.md`](CHANGELOG.md) for details.
 
 **Version reviewed** 0.1.0, before the fixes described below.
 

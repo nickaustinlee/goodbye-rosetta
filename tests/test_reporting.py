@@ -359,3 +359,29 @@ class ReportingTests(unittest.TestCase):
             "/usr/local/var/postgresql@18",
             "/usr/local/var/postgresql@21",
         ])
+
+    def test_verify_diff_groups_archives_shows_brew_counts_and_next_steps(self):
+        baseline = audit.run_full_audit()
+        baseline["homebrew"] = dict(baseline["homebrew"], intel_brew_present=True, intel_formula_count=137, intel_cask_count=3)
+        baseline["applications"] = dict(baseline["applications"], leftover_intel_apps=[
+            dict(self.app, path=str(self.home / "anaconda2/bin" / f"{name}.app"))
+            for name in ("Assistant", "Designer", "Linguist")
+        ])
+        current = audit.run_full_audit()
+        current["homebrew"] = dict(current["homebrew"], intel_brew_present=False, intel_formula_count=0, intel_cask_count=0)
+        current["applications"] = dict(current["applications"], leftover_intel_apps=list(baseline["applications"]["leftover_intel_apps"]))
+        current["running_rosetta"] = [{
+            "path": str(self.home / ".migration-buddy/quarantine/session1/deleted/000001-000001/node"),
+            "name": "node", "binary_status": "intel_only", "rosetta_ancestor": "", "pids": [42],
+        }]
+        diff = audit.diff_reports(baseline, current)
+        compact = report.render_verify_diff(diff, use_color=False, verbose=False)
+        detailed = report.render_verify_diff(diff, use_color=False, verbose=True)
+        self.assertIn("137 Homebrew formulae, 3 cask(s)", compact)
+        self.assertIn("3 archived bundles; use --verbose to list", compact)
+        self.assertNotIn("Assistant.app", compact)
+        self.assertIn("Assistant.app", detailed)
+        self.assertIn("pre-migration process still in memory", compact)
+        self.assertIn("must be manually", compact.replace("delete them manually", "must be manually"))
+        self.assertIn("not caused by files sitting in quarantine", compact)
+        self.assertIn("migration-buddy rollback delete", compact)

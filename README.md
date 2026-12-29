@@ -3,7 +3,7 @@
 [![macOS Apple Silicon](https://img.shields.io/badge/macOS-Apple%20Silicon%20(arm64)-000000?logo=apple&logoColor=white)](#requirements)
 [![Python 3.9+ Zero Dependencies](https://img.shields.io/badge/python-3.9%2B%20(zero%20dependencies)-3776AB?logo=python&logoColor=white)](#quick-start)
 [![Live Tested on AWS M1 Mac](https://img.shields.io/badge/live%20tested-AWS%20M1%20Mac%20mini%20(16%2F16%20PASS)-brightgreen)](TESTING.md)
-[![Unit Tests](https://img.shields.io/badge/unit%20tests-91%20core%20%2B%2016%20lab%20PASS-brightgreen)](TESTING.md)
+[![Unit Tests](https://img.shields.io/badge/unit%20tests-93%20core%20%2B%2016%20lab%20PASS-brightgreen)](TESTING.md)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 
 **The developer-friendly migration buddy for Apple's upcoming Rosetta 2 deprecation — turning an error-prone, hours-long developer migration on Mac into a few safe, reversible CLI commands.**
@@ -12,7 +12,7 @@ Apple is phasing out general-purpose **Rosetta 2** support in **macOS 28** (with
 
 `migration-buddy` gives you a Terraform-style **`plan` → `apply` → `rollback` → `verify`** workflow with **zero third-party dependencies** (runs on Apple's built-in `/usr/bin/python3`) and **rollback quarantine enabled by default**.
 
-> **Tested on real Apple Silicon hardware:** In addition to **91 isolated unit/fault-injection tests** and **16 offline lab tests**, `migration-buddy` passed a **16-stage live hardware integration suite on a cloud-hosted Apple M1 Mac mini (AWS EC2 `mac2.metal`, macOS 26.7.4)** — verifying real `root:wheel` `/usr/local` Intel Homebrew migration, byte-identical SHA-256 rollback, live kernel Rosetta process tracking, root-owned `/opt/vagrant` recovery, and local database protection.
+> **Tested on real Apple Silicon hardware:** In addition to **93 isolated unit/fault-injection tests** and **16 offline lab tests**, `migration-buddy` passed a **16-stage live hardware integration suite on a cloud-hosted Apple M1 Mac mini (AWS EC2 `mac2.metal`, macOS 26.7.4)** — verifying real `root:wheel` `/usr/local` Intel Homebrew migration, byte-identical SHA-256 rollback, live kernel Rosetta process tracking, root-owned `/opt/vagrant` recovery, and local database protection.
 > See **[TESTING.md](TESTING.md)** for full test methods, live results, and the real-world bugs caught during cloud testing.
 
 ---
@@ -157,7 +157,7 @@ Compares Intel blockers against your baseline while flagging any scanner coverag
 
 We didn't want to trust mocked unit tests with people's `/usr/local` or shell configs, so we built a disposable AWS EC2 Mac testing harness and tested the full lifecycle on a real **Apple M1 Mac mini (`mac2.metal`, macOS 26.7.4)**:
 
-- **91 / 91** local unit & fault-injection tests passing (also automated on `macos-latest` via GitHub Actions)
+- **93 / 93** local unit & fault-injection tests passing (also automated on `macos-latest` via GitHub Actions)
 - **16 / 16** live hardware integration stages passing on AWS EC2 Apple M1 Mac mini (`117s`)
 - **3 real-world production bugs** caught and fixed on live hardware before release (root-owned `/usr/local` quarantine/rollback, Homebrew 5.x disabling `brew bundle dump --describe`, and `NOPASSWD` sudo preflight)
 
@@ -216,7 +216,7 @@ Run `./migration-buddy rollback list` and restore sessions **newest first** (fir
 mac-migration-buddy/
 ├── migration-buddy              # Zero-install launcher (Apple /usr/bin/python3)
 ├── src/mac_migration_buddy/     # Zero-dependency Python package (Mach-O, audit, plan, apply, rollback)
-├── tests/                       # 91 isolated unit & fault-injection tests
+├── tests/                       # 93 isolated unit & fault-injection tests
 ├── integration-tests/           # 16-stage live macOS battery (disposable EC2 Mac guest)
 ├── infrastructure/aws-mac/      # Optional CDK watchdog & disposable AWS EC2 Mac harness
 ├── TESTING.md                   # Test methodology, live M1 Mac mini results & safety limits

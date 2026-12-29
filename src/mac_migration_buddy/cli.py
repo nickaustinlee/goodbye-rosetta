@@ -319,14 +319,14 @@ def cmd_verify(args: argparse.Namespace) -> int:
         if args.json is not None:
             _write_or_print(json.dumps(diff, indent=2) + "\n", args.json)
         else:
-            print(render_verify_diff(diff, use_color=use_color))
+            print(render_verify_diff(diff, use_color=use_color, verbose=args.verbose))
         return 2 if diff["unknown_categories"] or diff["unknown_items"] else 0
 
     plan = build_migration_plan(current)
     if args.json is not None:
         _write_or_print(json.dumps({"audit": current, "plan": plan}, indent=2) + "\n", args.json)
     else:
-        print(render_plan_terminal(current, plan, verbose=False, use_color=use_color))
+        print(render_plan_terminal(current, plan, verbose=args.verbose, use_color=use_color))
     return 2 if incomplete_scans(current) else 0
 
 
@@ -423,6 +423,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Re-scan your Mac and optionally diff progress against a saved `--baseline` JSON.",
     )
     p_verify.add_argument("--baseline", metavar="JSON_FILE", help="Baseline JSON produced by `migration-buddy plan --json before.json`.")
+    p_verify.add_argument("--verbose", "-v", action="store_true", help="List individual archived bundles and all scan warnings.")
     p_verify.add_argument("--fast", action="store_true", help="Skip slower system_profiler disk-wide scan.")
     p_verify.add_argument("--json", nargs="?", const="-", default=None, metavar="FILE", help="Output verification result as JSON.")
     p_verify.add_argument("--no-color", action="store_true", help="Disable ANSI color output.")

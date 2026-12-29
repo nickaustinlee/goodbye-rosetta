@@ -10,7 +10,7 @@ To earn high confidence before running `migration-buddy apply` on any personal M
 
 | Test Layer | Environment | Scope | Result |
 | :--- | :--- | :--- | :--- |
-| **1. Core Unit & Fault-Injection Suite** | Local macOS + GitHub Actions (`macos-latest`) | 91 tests across `tests/` (Mach-O, planner, executor, recovery, reporting) | **91 / 91 PASS** (<1s) |
+| **1. Core Unit & Fault-Injection Suite** | Local macOS + GitHub Actions (`macos-latest`) | 93 tests across `tests/` (Mach-O, planner, executor, recovery, reporting) | **93 / 93 PASS** (<1s) |
 | **2. Lab Safety & Watchdog Suite** | Offline local + CDK synthesis | 16 tests + CloudFormation template assertions (`infrastructure/aws-mac/`) | **16 / 16 PASS** (<1s) |
 | **3. Live Apple Silicon Hardware Battery** | Disposable **AWS EC2 Mac mini (`mac2.metal`, Apple M1, macOS 26.7.4 / Build `25G429`)** | 16 end-to-end stages exercising real Rosetta 2, Intel & ARM64 Homebrew, `sudo`, rollback, `P_TRANSLATED`, Vagrant, Git packfiles & DB warnings | **16 / 16 PASS** (117s) |
 
@@ -29,7 +29,7 @@ Running on an actual cloud-hosted M1 Mac mini immediately proved its value — i
 
 ---
 
-## Layer 1: Core Unit & Fault-Injection Suite (91 Tests)
+## Layer 1: Core Unit & Fault-Injection Suite (93 Tests)
 
 Run locally anytime in under a second (uses isolated temporary directories and never touches your Mac):
 
@@ -56,7 +56,7 @@ To test real macOS behaviors without risking a personal machine, we run [`integr
 
 | # | Stage | What Is Tested Live on macOS 26.7.4 (Apple M1) | Outcome | Elapsed |
 |---:|---|---|---|---:|
-| 1 | **Isolated regression suite** | All 91 unit & fault-injection tests executed on the live Apple Silicon guest + clean redacted `plan` | **PASS** | 2s |
+| 1 | **Isolated regression suite** | All unit & fault-injection tests executed on the live Apple Silicon guest + clean redacted `plan` | **PASS** | 2s |
 | 2 | **Large tree & conflict recovery drill** | Quarantine & restore of 1,000 files + 128 MiB binary + relative symlink + FIFO pipe; deliberate conflict refusal preserving new edits; retry & idempotent repeated restore | **PASS** | 7s |
 | 3 | **Intel Homebrew & `x86_64` app baseline** | Installs Rosetta 2, bootstraps an authentic `/usr/local` Intel Homebrew prefix (`jq`, `tree`, `oniguruma` `x86_64` bottles) under real `drwxr-xr-x root:wheel /usr/local`, compiles & runs an `x86_64` `.app`, creates a nested symlink, non-Homebrew sentinel file, and `~/.zshrc` PATH override | **PASS** | 18s |
 | 4 | **Dry-run invariants** | Runs `migration-buddy apply --dry-run` and proves zero filesystem changes via SHA-256 snapshots | **PASS** | 23s |

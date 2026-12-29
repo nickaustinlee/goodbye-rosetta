@@ -1471,6 +1471,14 @@ def diff_reports(baseline: Dict[str, Any], current: Dict[str, Any]) -> Dict[str,
                 "new": added,
             }
 
+    baseline_brew = baseline.get("homebrew", {})
+    brew_resolved = None
+    if categories.get("Intel Homebrew", {}).get("resolved"):
+        brew_resolved = {
+            "formulae": baseline_brew.get("intel_formula_count", 0),
+            "casks": baseline_brew.get("intel_cask_count", 0),
+        }
+
     return {
         "baseline_score": baseline.get("lift_assessment", {}).get("score", 0),
         "baseline_level": baseline.get("lift_assessment", {}).get("level", ""),
@@ -1479,6 +1487,7 @@ def diff_reports(baseline: Dict[str, Any], current: Dict[str, Any]) -> Dict[str,
         "total_resolved": total_resolved,
         "total_remaining": total_remaining,
         "total_new": total_new,
+        "homebrew_resolved_counts": brew_resolved,
         "categories": categories,
         "unknown_categories": unknown,
         "unknown_items": unknown_items,

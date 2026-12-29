@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any, Dict, List
 
 from .audit import incomplete_scans, embedded_helpers
@@ -297,22 +298,57 @@ def render_plan_markdown(
     return "\n".join(lines)
 
 
-def render_verify_diff(diff: Dict[str, Any], use_color: bool = True) -> str:
+def _archive_group_root(path_str: str) -> str:
+    path = Path(path_str)
+    for parent in path.parents:
+        if (parent.name in ("anaconda2", "anaconda3")
+                or parent.name.startswith("miniconda")
+                or "Previously Relocated Items" in parent.name):
+            return str(parent)
+    return str(path.parent)
+
+
+def _group_archive_paths(paths: List[str]) -> List[str]:
+    groups: Dict[str, int] = {}
+    for p in paths:
+        root = _archive_group_root(p)
+        groups[root] = groups.get(root, 0) + 1
+    return [
+        f"{root} ({count} archived bundle{'s' if count != 1 else ''}; use --verbose to list)"
+        for root, count in sorted(groups.items())
+    ]
+
+
+def _annotate_rosetta_path(item: str) -> str:
+    if "/.migration-buddy/quarantine/" in item or "/quarantine/" in item and "/deleted/" in item:
+        return f"{item}  (pre-migration process still in memory — restart app/IDE or reboot to clear)"
+    return item
+
+
+def render_verify_diff(diff: Dict[str, Any], use_color: bool = True, verbose: bool = False) -> str:
     """Render before/after comparison for `migration-buddy verify --baseline`."""
     c = Colors(use_color)
+    brew_counts = diff.get("homebrew_resolved_counts")
+    brew_note = ""
+    if brew_counts and (brew_counts.get("formulae") or brew_counts.get("casks")):
+        brew_note = f" (including {brew_counts['formulae']} Homebrew formulae, {brew_counts['casks']} cask(s))"
     lines = [
         f"{c.BOLD}Mac Migration Buddy — Before vs. After Verification{c.RESET}",
         f"  Baseline Lift : {diff['baseline_level']} (score: {diff['baseline_score']})",
         f"  Current Lift  : {diff['current_level']} (score: {diff['current_score']})",
-        f"  Progress      : {c.GREEN}{diff['total_resolved']} resolved{c.RESET}, "
+        f"  Progress      : {c.GREEN}{diff['total_resolved']} resolved{c.RESET}{brew_note}, "
         f"{c.YELLOW}{diff['total_remaining']} remaining{c.RESET}"
         + (f", {c.RED}{diff['total_new']} new{c.RESET}" if diff["total_new"] else ""),
         "",
     ]
-    lines.extend(_scan_notes(diff))
+    lines.extend(_scan_notes(diff, verbose=verbose))
+    has_quarantined_proc = False
     for category, items in diff.get("unknown_items", {}).items():
         for item in items:
-            lines.append(f"  {c.YELLOW}[UNKNOWN]{c.RESET} {category} — {item}")
+            annotated = _annotate_rosetta_path(item) if category == "Running Rosetta Processes" else item
+            if annotated != item:
+                has_quarantined_proc = True
+            lines.append(f"  {c.YELLOW}[UNKNOWN]{c.RESET} {category} — {annotated}")
     for category, gaps in diff.get("unknown_categories", {}).items():
         lines.append(f"  {c.YELLOW}[UNKNOWN]{c.RESET} {category} — {', '.join(gaps)}")
     if not diff["categories"] and not any(diff.get(key) for key in (
@@ -320,13 +356,59 @@ def render_verify_diff(diff: Dict[str, Any], use_color: bool = True) -> str:
         lines.append(f"  {c.GREEN}Zero Intel blockers in both baseline and current scan!{c.RESET}")
         return "\n".join(lines)
 
-    for cat, buckets in diff["categories"].items():
+    # Show resolved items first so users immediately see progress, then active Rosetta processes, then manual leftovers.
+    def _cat_order(pair):
+        cat, buckets = pair
+        has_resolved = bool(buckets["resolved"])
+        is_running = cat == "Running Rosetta Processes"
+        return (0 if has_resolved else (1 if is_running else 2), cat)
+
+    grouped_archives = False
+    for cat, buckets in sorted(diff["categories"].items(), key=_cat_order):
         lines.append(f"{c.BOLD}{c.CYAN}=== {cat} ==={c.RESET}")
-        for item in buckets["resolved"]:
-            lines.append(f"  {c.GREEN}[RESOLVED]{c.RESET}  {item}")
-        for item in buckets["remaining"]:
-            lines.append(f"  {c.YELLOW}[REMAINING]{c.RESET} {item}")
-        for item in buckets["new"]:
-            lines.append(f"  {c.RED}[NEW]{c.RESET}       {item}")
+        for status_key, tag, color in (
+            ("resolved", "[RESOLVED] ", c.GREEN),
+            ("remaining", "[REMAINING]", c.YELLOW),
+            ("new", "[NEW]      ", c.RED),
+        ):
+            entries = list(buckets[status_key])
+            if cat == "Archived or Runtime Apps" and not verbose and len(entries) > 1:
+                entries = _group_archive_paths(entries)
+                grouped_archives = True
+            for item in entries:
+                if cat == "Intel Homebrew" and status_key == "resolved" and brew_counts:
+                    item = f"{item} — {brew_counts['formulae']} formulae, {brew_counts['casks']} cask(s)"
+                elif cat == "Running Rosetta Processes":
+                    annotated = _annotate_rosetta_path(item)
+                    if annotated != item:
+                        has_quarantined_proc = True
+                    item = annotated
+                lines.append(f"  {color}{tag}{c.RESET} {item}")
         lines.append("")
+
+    # Helpful orientation & next-steps footer so users aren't confused by remaining manual items or quarantine.
+    footer: List[str] = []
+    has_running_rosetta = has_quarantined_proc or bool(
+        diff["categories"].get("Running Rosetta Processes", {}).get("remaining")
+        or diff["categories"].get("Running Rosetta Processes", {}).get("new")
+    )
+    if has_running_rosetta:
+        footer.append("Restart open apps/IDEs (or reboot) so pre-migration Rosetta processes respawn natively on Apple Silicon.")
+    if diff["total_remaining"] > 0:
+        footer.append(
+            "Remaining items above are outstanding manual / user-only items (third-party apps, custom builds, "
+            "old archives/runtimes, or vendor-managed helpers) that `migration-buddy` does not remove automatically "
+            "— review and update or delete them manually if unused (they are not caused by files sitting in quarantine)."
+        )
+    if grouped_archives:
+        footer.append("Run `migration-buddy verify --baseline <file> --verbose` to list every individual archived bundle.")
+    if diff["total_resolved"] > 0:
+        footer.append(
+            "Once you've used your migrated Mac for a few days and everything works cleanly, reclaim quarantine disk space with "
+            "`migration-buddy rollback list` and `migration-buddy rollback delete`."
+        )
+    if footer:
+        lines.append(f"{c.BOLD}=== Next Steps & Notes ==={c.RESET}")
+        for note in footer:
+            lines.append(f"  • {note}")
     return "\n".join(lines)
