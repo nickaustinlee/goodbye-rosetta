@@ -164,6 +164,7 @@ Compares Intel blockers against your baseline while flagging any scanner coverag
 
 ```bash
 ./migration-buddy verify --baseline ~/mb-before.json
+./migration-buddy verify --baseline ~/mb-before.json --verbose
 ./migration-buddy verify --baseline ~/mb-before.json --json ~/mb-diff.json
 ```
 
@@ -174,8 +175,8 @@ Compares Intel blockers against your baseline while flagging any scanner coverag
 We didn't want to trust mocked unit tests with people's `/usr/local` or shell configs, so we built a disposable AWS EC2 Mac testing harness and tested the full lifecycle on a real **Apple M1 Mac mini (`mac2.metal`, macOS 26.7.4)**:
 
 - **99 / 99** local unit & fault-injection tests passing (also automated on `macos-latest` via GitHub Actions)
-- **17 / 17** live hardware integration stages passing on AWS EC2 Apple M1 Mac mini
-- **3 real-world production bugs** caught and fixed on live hardware before release (root-owned `/usr/local` quarantine/rollback, Homebrew 5.x disabling `brew bundle dump --describe`, and `NOPASSWD` sudo preflight)
+- **17 / 17** live hardware integration stages passing on AWS EC2 Apple M1 Mac mini (126s end-to-end)
+- **4 real-world production bugs** caught and fixed across live cloud testing & real-Mac dogfooding (root-owned `/usr/local` quarantine/rollback, Homebrew 5.x `--describe` removal, `NOPASSWD` sudo preflight, and Homebrew 5.x interactive Ask mode / `Ctrl+C` handling)
 
 Read the full breakdown, stage-by-stage results, safety boundaries, and reproduction steps in **[TESTING.md](TESTING.md)** (and see **[CHANGELOG.md](CHANGELOG.md)** & **[FINDINGS.md](FINDINGS.md)** for full history).
 
@@ -231,7 +232,7 @@ Run `./migration-buddy rollback list` and restore sessions **newest first** (fir
 ```text
 mac-migration-buddy/
 ├── migration-buddy              # Zero-install launcher (Apple /usr/bin/python3)
-├── src/mac_migration_buddy/     # Zero-dependency Python package (Mach-O, audit, plan, apply, rollback)
+├── src/mac_migration_buddy/     # Zero-dependency Python package (Mach-O, audit, plan, apply, cleanup, rollback)
 ├── tests/                       # 99 isolated unit & fault-injection tests
 ├── integration-tests/           # 17-stage live macOS battery (disposable EC2 Mac guest)
 ├── infrastructure/aws-mac/      # Optional CDK watchdog & disposable AWS EC2 Mac harness

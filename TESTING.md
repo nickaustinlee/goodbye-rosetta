@@ -16,9 +16,9 @@ To earn high confidence before running `migration-buddy apply` on any personal M
 
 ---
 
-## Real-World Bugs Caught on Live Hardware
+## Real-World Bugs Caught on Live Hardware & Dogfooding
 
-Running on an actual cloud-hosted M1 Mac mini immediately proved its value — it caught **three genuine production bugs** that passed every mocked unit test and would have failed on real developer Macs:
+Running on an actual cloud-hosted M1 Mac mini — followed by a full live dogfood migration of a real developer's Apple M4 Pro Mac (137 Intel Homebrew formulae, 20,911 symlinks, 3 legacy Python runtimes, and 21+ GB of Intel leftovers) — caught **four genuine production bugs** that passed every mocked unit test:
 
 1. **Root-owned `/usr/local` parent directory (`drwxr-xr-x root:wheel`):**
    Temp-directory unit tests ran inside user-owned folders, hiding the fact that modern macOS (SIP) keeps `/usr/local` itself owned by `root:wheel` (`0755`) even when `/usr/local/Homebrew`, `/usr/local/Cellar`, and `/usr/local/Caskroom` are owned by the user. We updated `preflight_intel_homebrew()`, `quarantine_intel_homebrew()`, and `restore_quarantine_session()` to split unprivileged symlink & `/usr/local/var/homebrew` moves from the hardcoded top-level `INTEL_BREW_DIRS` requiring scoped `sudo /bin/mv -n` (while keeping `rollback delete` completely unprivileged), and added a dedicated regression test.
@@ -26,6 +26,8 @@ Running on an actual cloud-hosted M1 Mac mini immediately proved its value — i
    Modern Homebrew enables Brewfile descriptions by default and exits with code `1` if `--describe` is passed (`Calling the --describe switch is disabled`). Live testing caught this at Step 1 (`backup`); we removed `--describe` and added a test guard so it can't regress.
 3. **macOS `sudo -v` failing on `NOPASSWD` sudoers hosts:**
    On macOS hosts where `/etc/sudoers.d/` grants `NOPASSWD: ALL` alongside `/etc/sudoers`'s `%admin` rule, `sudo -v` still demands a TTY password even though `sudo -n /usr/bin/true` and `sudo /bin/mv` succeed without one. Added `ensure_sudo()` to probe `sudo -n /usr/bin/true` silently first before falling back to interactive `sudo -v`.
+4. **Homebrew 5.x interactive Ask mode & `Ctrl+C` (`SIGINT`) handling:**
+   Caught during interactive dogfooding in a real Terminal (non-TTY SSM runs never trigger Ask mode): Homebrew 5.x prompts `[y/n]` on every formula with dependencies and swallows `Ctrl+C` as exit code `1`. We now set `HOMEBREW_NO_ASK=1` and `HOMEBREW_NO_AUTO_UPDATE=1` after the user approves the batch install, and treat child exit codes `-2`/`130` as `KeyboardInterrupt` so `Ctrl+C` stops the batch immediately.
 
 ---
 
@@ -70,10 +72,12 @@ To test real macOS behaviors without risking a personal machine, we run [`integr
 | 11 | **User plugin full lifecycle** | Creates backdated 2015 `~/Library/Frameworks/*.framework` (`x86_64`) → `apply` quarantine → `rollback list` → `rollback verify` → `rollback --dry-run` → `rollback` (hash verified) → `rollback verify` → `rollback delete` | **PASS** | 79s |
 | 12 | **Shell conflict preservation & purge refusal** | Modifies `~/.zshrc` after migration → verifies `rollback` exits `1` while keeping later edits intact, `rollback delete` refuses the conflicted session, and resolving the conflict allows clean restore & delete | **PASS** | 85s |
 | 13 | **Intel `brew services` JSON compatibility** | Verifies live `brew services list --json` parses cleanly with `ApplyExecutor._services()` on modern Homebrew | **PASS** | 91s |
-| 14 | **Root-owned `/opt/vagrant` lifecycle** | Creates root-owned `root:wheel` `/opt/vagrant/bin/vagrant` (`x86_64`) + `/usr/local/bin/vagrant` symlink → quarantines → `rollback verify` → restores byte-identically → re-quarantines → confirms `rollback delete` refuses without `--sudo-vagrant` and succeeds cleanly with `--sudo-vagrant` | **PASS** | 100s |
-| 15 | **Active `0444` Git-pack & session purge** | Permanently deletes restored Homebrew sessions AND an active quarantine containing a packed Git repo (`git gc --aggressive`, read-only `0444` packfiles) with zero `sudo` | **PASS** | 106s |
+| 14 | **Root-owned `/opt/vagrant` lifecycle** | Creates root-owned `root:wheel` `/opt/vagrant/bin/vagrant` (`x86_64`) + `/usr/local/bin/vagrant` symlink → quarantines → `rollback verify` → restores byte-identically → re-quarantines → confirms `rollback delete` refuses without `--sudo-vagrant` and succeeds cleanly with `--sudo-vagrant` | **PASS** | 99s |
+| 15 | **Active `0444` Git-pack & session purge** | Permanently deletes restored Homebrew sessions AND an active quarantine containing a packed Git repo (`git gc --aggressive`, read-only `0444` packfiles) with zero `sudo` | **PASS** | 105s |
 | 16 | **Local DB backup warning & exclusion** | Creates `/usr/local/var/mysql` and `/usr/local/var/postgresql@18`; confirms both trigger backup warnings in `plan`/`apply` and are excluded from Intel Homebrew quarantine paths | **PASS** | 112s |
-| 17 | **Guided zero-sudo `cleanup` lifecycle** | Creates user-owned `~/anaconda2` (with nested `Assistant.app`) + root-owned `/opt/anaconda3`; verifies `cleanup --dry-run` invariance, deduplication, zero-sudo quarantine of selected user items, Finder-reveal-only routing for root-owned items, byte-identical `rollback`, and `rollback delete` | **PASS** | 118s |
+| 17 | **Guided zero-sudo `cleanup` lifecycle** | Creates user-owned `~/anaconda2` (with nested `Assistant.app`) + root-owned `/opt/anaconda3`; verifies `cleanup --dry-run` invariance, deduplication, zero-sudo quarantine of selected user items, Finder-reveal-only routing for root-owned items, byte-identical `rollback`, and `rollback delete` | **PASS** | 120s |
+
+*(Total end-to-end live battery runtime: **126s**.)*
 
 ---
 
