@@ -607,9 +607,10 @@ class ApplyExecutor:
                 raise RuntimeError("Intel Homebrew or shell state changed. Review before removal.")
             if any(not path.is_dir() or path.resolve() != expected for path, expected in self.opt_targets.items()):
                 raise RuntimeError("A native opt directory changed after shell review.")
+            needs_sudo = False
             if self.quarantine:
                 self._info("Checking access to Homebrew files before stopping services.")
-                self.quarantine.preflight_intel_homebrew(INTEL_BREW.parent.parent)
+                needs_sudo = self.quarantine.preflight_intel_homebrew(INTEL_BREW.parent.parent)
                 repo = INTEL_BREW.parent.parent / "Homebrew"
                 if (not INTEL_BREW.is_symlink() or repo.is_symlink()
                         or repo.resolve() not in INTEL_BREW.resolve().parents
@@ -617,6 +618,10 @@ class ApplyExecutor:
                     raise RuntimeError("Expected a Homebrew-managed link and same-volume quarantine.")
             if self._intel_inventory() != self.intel_inventory:
                 raise RuntimeError("Package inventory or taps changed since backup.")
+            if needs_sudo:
+                self._info("Requesting sudo to move Homebrew directories out of root-owned /usr/local.")
+                if self._run_interactive(["/usr/bin/sudo", "-v"]):
+                    raise RuntimeError("Could not acquire sudo before moving Intel Homebrew. Keeping Intel Homebrew.")
             self.services_touched = True
         if self._run_interactive([str(INTEL_BREW), "services", "stop", "--all"]):
             raise RuntimeError("Service stop failed. Keeping Intel Homebrew.")

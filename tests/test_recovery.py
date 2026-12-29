@@ -450,3 +450,94 @@ class RecoveryTests(unittest.TestCase):
                     self.assertEqual(main(args), 0)
                 self.assertEqual(sudo.call_count, 2)
                 self.assertFalse(self.session.session_dir.exists())
+
+    def test_intel_homebrew_root_owned_parent_uses_scoped_sudo_for_dirs_only(self):
+        usr_local = self.home / "usr_local"
+        brew_dir = usr_local / "Homebrew"
+        var_brew = usr_local / "var/homebrew"
+        bin_dir = usr_local / "bin"
+        (brew_dir / "bin").mkdir(parents=True)
+        (brew_dir / "bin/brew").write_bytes(b"brew")
+        var_brew.mkdir(parents=True)
+        (var_brew / "lock").write_bytes(b"")
+        bin_dir.mkdir(parents=True)
+        brew_link = bin_dir / "brew"
+        brew_link.symlink_to("../Homebrew/bin/brew")
+        real_access = q.os.access
+        real_lstat = Path.lstat
+        real_move = q._move
+
+        def fake_access(path, mode):
+            if Path(path) == usr_local and (mode & q.os.W_OK):
+                return False
+            return real_access(path, mode)
+
+        def fake_lstat(path):
+            st = real_lstat(path)
+            if path == usr_local:
+                return unittest.mock.Mock(
+                    st_mode=st.st_mode, st_ino=st.st_ino, st_dev=st.st_dev,
+                    st_nlink=st.st_nlink, st_uid=0, st_gid=st.st_gid,
+                    st_size=st.st_size, st_mtime_ns=st.st_mtime_ns, st_ctime_ns=st.st_ctime_ns,
+                )
+            return st
+
+        sudo_calls = []
+
+        def fake_sudo(cmd, check=False):
+            self.assertTrue(check)
+            sudo_calls.append(cmd)
+            if cmd == ["/usr/bin/sudo", "-v"]:
+                return
+            self.assertEqual(cmd[:3], ["/usr/bin/sudo", "/bin/mv", "-n"])
+            q.os.rename(cmd[3], cmd[4])
+
+        def fake_move(src, dest, sudo):
+            if Path(src).parent == usr_local or Path(dest).parent == usr_local:
+                if not sudo:
+                    raise PermissionError("root-owned /usr/local")
+                fake_sudo(["/usr/bin/sudo", "/bin/mv", "-n", str(src), str(dest)], check=True)
+                return
+            real_move(src, dest, sudo)
+
+        brew_dirs = (str(brew_dir), str(var_brew))
+        symlink_parents = (str(bin_dir),)
+        with patch.object(q, "INTEL_BREW_DIRS", brew_dirs), \
+                patch.object(q, "INTEL_BREW_SYMLINK_PARENTS", symlink_parents), \
+                patch.object(q.os, "access", side_effect=fake_access), \
+                patch.object(Path, "lstat", fake_lstat), \
+                patch.object(q, "_move", side_effect=fake_move), \
+                patch.object(q.subprocess, "run", side_effect=fake_sudo):
+            self.assertTrue(self.session.preflight_intel_homebrew(usr_local))
+            ok, summary = self.session.quarantine_intel_homebrew(brew_dirs, symlink_parents)
+            self.assertTrue(ok)
+            self.assertEqual(summary["symlink_count"], 1)
+            actions = self.load()["actions"]
+            self.assertEqual(len(actions), 2)
+            # Symlinks and user-writable /usr/local/var/homebrew stay unprivileged
+            self.assertFalse(actions[0]["requires_sudo"])
+            self.assertEqual({m["original_path"] for m in actions[0]["moves"]}, {str(brew_link), str(var_brew)})
+            # Only the root-parent Homebrew directory uses requires_sudo
+            self.assertTrue(actions[1]["requires_sudo"])
+            self.assertEqual([m["original_path"] for m in actions[1]["moves"]], [str(brew_dir)])
+            # Manifest verifies cleanly and rejects sudo for arbitrary paths
+            self.assertEqual(q.verify_quarantine_session(self.load(), self.root)[0], 0)
+            # Rollback restores dirs via scoped sudo and links unprivileged
+            rc, logs = q.restore_quarantine_session(self.load(), root=self.root)
+            self.assertEqual(rc, 0, logs)
+            self.assertTrue(brew_dir.is_dir() and brew_link.is_symlink() and var_brew.is_dir())
+            self.assertIn(["/usr/bin/sudo", "-v"], sudo_calls)
+            # Purge after restore needs zero sudo
+            sudo_calls.clear()
+            purged, msg = q.purge_quarantine_session(self.session.session_dir, root=self.root)
+            self.assertTrue(purged, msg)
+            self.assertEqual(sudo_calls, [])
+
+        # Non-root unwritable parent still fails preflight
+        other = q.QuarantineSession(self.root)
+        other.initialize()
+        with patch.object(q, "INTEL_BREW_DIRS", brew_dirs), \
+                patch.object(q, "INTEL_BREW_SYMLINK_PARENTS", symlink_parents), \
+                patch.object(q.os, "access", side_effect=fake_access):
+            with self.assertRaisesRegex(ValueError, "Cannot move"):
+                other.preflight_intel_homebrew(usr_local)

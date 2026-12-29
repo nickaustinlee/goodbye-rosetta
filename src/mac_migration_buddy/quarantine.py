@@ -140,13 +140,27 @@ def _verify_move(move: dict, *, restored: bool, full: bool = True) -> None:
            and (not full or fingerprint(dest) == move["sha256"]), f"Could not verify move to {dest}")
 
 
+def _allowed_sudo_paths(kind: str) -> Tuple[str, ...]:
+    if kind == "quarantined_path":
+        return VAGRANT_PATHS
+    if kind == "intel_homebrew_quarantined":
+        return INTEL_BREW_DIRS
+    return ()
+
+
 def shell_destination(path: Path) -> Path:
     if path.is_symlink():
         path = path.resolve(strict=True)
     path = _canonical(path)
     if _present(path):
         info = path.lstat()
-        _check(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_uid == os.getuid(),
+        if info.st_uid != os.getuid():
+            raise ValueError(
+                f"Cannot safely replace shell file: {path} "
+                f"(owned by uid {info.st_uid}, expected {os.getuid()}; "
+                f"fix ownership with: sudo chown \"$USER\" {path})"
+            )
+        _check(stat.S_ISREG(info.st_mode) and info.st_nlink == 1,
                f"Cannot safely replace shell file: {path}")
     return path
 
@@ -300,7 +314,7 @@ class QuarantineSession:
         moves = []
         for index, path in enumerate(paths):
             src = _canonical(path)
-            _check(not sudo or str(src) in VAGRANT_PATHS, f"Unexpected privileged move: {src}")
+            _check(not sudo or str(src) in _allowed_sudo_paths(kind), f"Unexpected privileged move: {src}")
             _check(src != self.root and src not in self.root.parents and self.root not in src.parents,
                    "Quarantine and source must be separate")
             dest = folder / f"{action_index:06d}-{index:06d}"
@@ -339,7 +353,7 @@ class QuarantineSession:
 
     def record_vagrant_replacement(self) -> None:
         for action in self.manifest["actions"]:
-            if action.get("requires_sudo"):
+            if action.get("type") == "quarantined_path" and action.get("requires_sudo"):
                 for move in action["moves"]:
                     path = Path(move["original_path"])
                     if str(path) in VAGRANT_PATHS and _present(path):
@@ -377,10 +391,20 @@ class QuarantineSession:
                         links.add(link)
         return sorted(links), dirs
 
-    def preflight_intel_homebrew(self, prefix: Path) -> None:
-        """Check common move failures before disrupting user services. No file data reads."""
+    def preflight_intel_homebrew(self, prefix: Path) -> bool:
+        """Check common move failures before disrupting user services. No file data reads.
+
+        Returns True when moving top-level Homebrew directories out of a root-owned
+        /usr/local parent requires scoped sudo.
+        """
         def locations(names):
-            return tuple(str(prefix / Path(p).relative_to("/usr/local")) for p in names)
+            if prefix == Path("/usr/local"):
+                return names
+            return tuple(
+                str(prefix / Path(p).relative_to("/usr/local"))
+                if str(p).startswith("/usr/local/") else str(p)
+                for p in names
+            )
 
         links, dirs = self._intel_paths(locations(INTEL_BREW_DIRS), locations(INTEL_BREW_SYMLINK_PARENTS))
         _check(prefix / "bin/brew" in links, "Cannot identify the Intel brew symlink.")
@@ -398,19 +422,38 @@ class QuarantineSession:
                 _check(stat.S_ISLNK(info.st_mode) or stat.S_ISSOCK(info.st_mode) or stat.S_ISFIFO(info.st_mode),
                        f"Unsupported file type: {path}")
 
+        needs_sudo = False
         for path in links + dirs:
             _check(self.root != path and path not in self.root.parents and self.root not in path.parents,
                    "Quarantine and source must be separate")
-            _check(os.access(path.parent, os.W_OK | os.X_OK), f"Cannot move {path} from {path.parent}")
+            if not os.access(path.parent, os.W_OK | os.X_OK):
+                if (path in dirs and str(path) in INTEL_BREW_DIRS
+                        and path.parent.lstat().st_uid == 0 and os.access(path.parent, os.X_OK)):
+                    needs_sudo = True
+                else:
+                    raise ValueError(f"Cannot move {path} from {path.parent}")
             accessible(path)
+        return needs_sudo
 
     def quarantine_intel_homebrew(
         self, brew_dirs: Tuple[str, ...] = INTEL_BREW_DIRS,
         symlink_parents: Tuple[str, ...] = INTEL_BREW_SYMLINK_PARENTS,
     ) -> Tuple[bool, Dict[str, Any]]:
         links, dirs = self._intel_paths(brew_dirs, symlink_parents)
-        # Preserve symlinks themselves, including their original relative targets.
-        ok = self._quarantine(links + dirs, "intel_homebrew_quarantined", "Intel Homebrew", False)
+        privileged_dirs = [d for d in dirs if not os.access(d.parent, os.W_OK | os.X_OK)]
+        unprivileged_dirs = [d for d in dirs if d not in privileged_dirs]
+        if privileged_dirs:
+            # Keep unprivileged symlink/directory moves separate from the hardcoded
+            # root-parent Homebrew directories so requires_sudo applies strictly to INTEL_BREW_DIRS.
+            if links or unprivileged_dirs:
+                self._quarantine(links + unprivileged_dirs, "intel_homebrew_quarantined",
+                                 "Intel Homebrew", False)
+            self._quarantine(privileged_dirs, "intel_homebrew_quarantined",
+                             "Intel Homebrew (root-owned /usr/local parent)", True)
+            ok = True
+        else:
+            # Preserve symlinks themselves, including their original relative targets.
+            ok = self._quarantine(links + dirs, "intel_homebrew_quarantined", "Intel Homebrew", False)
         return ok, {"moved_dirs": [str(d) for d in dirs], "symlink_count": len(links)}
 
 
@@ -465,8 +508,9 @@ def _read_session(folder: Path, root: Path) -> dict:
                        and move["quarantine_path"] == str(folder / "deleted" / f"{i:06d}-{j:06d}")
                        and _valid_identity(move["identity"]) and _valid_identity(move["parent"])
                        and re.fullmatch("[0-9a-f]{64}", move["sha256"])
-                       and (not action["requires_sudo"] or str(orig) in VAGRANT_PATHS)
-                       and ("replacement" not in move or (action["requires_sudo"]
+                       and (not action["requires_sudo"] or str(orig) in _allowed_sudo_paths(kind))
+                       and ("replacement" not in move or (kind == "quarantined_path"
+                                                         and action["requires_sudo"]
                                                          and _valid_identity(move["replacement"]))),
                        "Invalid move paths or identity")
         elif kind == "arm_packages_installed":
@@ -663,6 +707,14 @@ def restore_quarantine_session(manifest: Dict[str, Any], dry_run: bool = False,
             # Look for conflicts across the entire session before moving any item.
             errors, logs = _restore_pass(manifest, preview=True)
             if not dry_run and not errors:
+                needs_sudo = any(
+                    a.get("requires_sudo")
+                    and any(not os.access(Path(m["original_path"]).parent, os.W_OK | os.X_OK)
+                            for m in a.get("moves", []))
+                    for a in manifest["actions"]
+                )
+                if needs_sudo:
+                    subprocess.run(["/usr/bin/sudo", "-v"], check=True)
                 manifest["state"] = "restoring"
                 _save(folder, manifest)
                 errors, logs = _restore_pass(manifest, preview=False)
@@ -672,7 +724,7 @@ def restore_quarantine_session(manifest: Dict[str, Any], dry_run: bool = False,
                 manifest["state"] = "conflict" if errors else "restored"
                 _save(folder, manifest)
                 _check(_read_session(folder, root) == manifest, "Could not verify rollback journal")
-    except INVALID_SESSION as exc:
+    except INVALID_SESSION + (subprocess.SubprocessError,) as exc:
         return 1, logs + [f"Cannot finish rollback: {exc}"]
     if errors:
         logs.append(f"Rollback incomplete. Keep this session for {errors} unresolved item(s).")

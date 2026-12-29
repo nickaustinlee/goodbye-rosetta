@@ -116,6 +116,7 @@ def fixture():
         "opt", "sbin", "share", "share/doc", "share/man", "share/man/man1",
         "share/zsh", "share/zsh/site-functions", "var",
     ]
+    command("/bin/ls", "-ld", INTEL)
     command("/usr/bin/sudo", "-n", "/bin/mkdir", "-p", *[INTEL/d for d in shared_dirs + brew_dirs])
     command("/usr/bin/sudo", "-n", "/usr/sbin/chown", "ec2-user:admin", *[INTEL/d for d in shared_dirs])
     command("/usr/bin/sudo", "-n", "/usr/sbin/chown", "-R", "ec2-user:admin", *[INTEL/d for d in brew_dirs])
@@ -137,6 +138,19 @@ def fixture():
     (app/"Info.plist").write_bytes(plistlib.dumps(dict(CFBundleExecutable="fixture",
         CFBundleName="MigrationBuddyFixture",CFBundleIdentifier="test.lab.migrationfixture")))
     command(app/"MacOS/fixture")
+    # EC2 macOS AMIs may create ec2-user shell dotfiles owned by root during AMI init.
+    # Log their initial state and normalize ownership/write bits so both fixture setup
+    # and shell_destination() safety checks operate on user-owned shell configs.
+    from mac_migration_buddy.quarantine import SHELL_NAMES
+    for name in SHELL_NAMES:
+        dotfile = Path.home() / name
+        if os.path.lexists(dotfile):
+            command("/bin/ls", "-la", dotfile)
+            check(not dotfile.is_symlink(), f"Unexpected shell alias: {dotfile}")
+            info = dotfile.lstat()
+            if info.st_uid != os.getuid() or not os.access(dotfile, os.W_OK):
+                command("/usr/bin/sudo", "-n", "/usr/sbin/chown", "ec2-user:staff", dotfile)
+                command("/usr/bin/sudo", "-n", "/bin/chmod", "u+w", dotfile)
     rc = Path.home()/".zshrc"
     check(not rc.is_symlink(), "Unexpected shell alias")
     line = 'export PATH="/usr/local/opt/jq/bin:$PATH"'
