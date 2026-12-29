@@ -358,13 +358,13 @@ def build_cleanup_plan(
 
 
 def render_cleanup_plan(plan: Dict[str, Any], use_color: bool = True) -> str:
-    """Render a transparent overview of what `migration-buddy cleanup` will and will not touch."""
+    """Render a transparent overview of what `goodbye-rosetta cleanup` will and will not touch."""
     c = Colors(use_color)
     q_items = plan["quarantinable"]
     f_items = plan["finder_reveal"]
     p_items = plan["protected"]
     lines = [
-        f"{c.BOLD}Mac Migration Buddy — Guided Leftover Cleanup{c.RESET}",
+        f"{c.BOLD}Goodbye Rosetta — Guided Leftover Cleanup{c.RESET}",
         f"  {c.DIM}Zero-sudo mode: user-owned items you approve are moved atomically to rollback quarantine.{c.RESET}",
         f"  {c.DIM}Shared/admin items are never deleted with sudo (Finder reveal only). Vendor-managed helpers are skipped.{c.RESET}",
         "",
@@ -500,11 +500,11 @@ class CleanupExecutor:
                     if quarantined:
                         print(f"  {self.c.GREEN}✓{self.c.RESET}  Quarantined and verified {quarantined} item(s).")
                         print(
-                            f"  {self.c.CYAN}i{self.c.RESET}  Undo anytime: migration-buddy rollback --dry-run "
+                            f"  {self.c.CYAN}i{self.c.RESET}  Undo anytime: goodbye-rosetta rollback --dry-run "
                             f"--quarantine-dir {shlex.quote(str(session.root))} --session {session.session_id}"
                         )
                         print(
-                            f"  {self.c.CYAN}i{self.c.RESET}  Delete forever once satisfied: migration-buddy rollback delete "
+                            f"  {self.c.CYAN}i{self.c.RESET}  Delete forever once satisfied: goodbye-rosetta rollback delete "
                             f"--quarantine-dir {shlex.quote(str(session.root))} --session {session.session_id}"
                         )
             else:

@@ -20,6 +20,7 @@ report*.md
 migrate-my-mac*.sh
 migrate.sh
 *.local.sh
+goodbye-rosetta-backup-*/
 migration-buddy-backup-*/
 quarantine/
 

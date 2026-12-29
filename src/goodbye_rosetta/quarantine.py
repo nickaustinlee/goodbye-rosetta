@@ -19,8 +19,9 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-DEFAULT_QUARANTINE_ROOT = Path.home() / ".migration-buddy/quarantine"
-FORMAT = "mac-migration-buddy"
+DEFAULT_QUARANTINE_ROOT = Path.home() / ".goodbye-rosetta/quarantine"
+FORMAT = "goodbye-rosetta"
+ACCEPTED_FORMATS = (FORMAT, "mac-migration-buddy")
 INTEL_BREW_DIRS = (
     "/usr/local/Homebrew", "/usr/local/Cellar", "/usr/local/Caskroom",
     "/usr/local/var/homebrew",
@@ -488,7 +489,7 @@ def _read_session(folder: Path, root: Path) -> dict:
     _check(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid()
            and info.st_nlink == 1 and not info.st_mode & 0o077, "Unsafe manifest.json")
     data = json.loads(manifest_path.read_text(encoding="utf-8"))
-    _check(isinstance(data, dict) and data.get("application") == FORMAT and data.get("version") == 2
+    _check(isinstance(data, dict) and data.get("application") in ACCEPTED_FORMATS and data.get("version") == 2
            and data.get("session_id") == folder.name and data.get("quarantine_dir") == str(folder)
            and data.get("identity") == _identity(folder) and isinstance(data.get("created_at"), str)
            and isinstance(data.get("actions"), list) and isinstance(data.get("steps"), dict)

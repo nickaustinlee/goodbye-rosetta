@@ -1,4 +1,4 @@
-"""Command-line interface for Mac Migration Buddy (`plan`, `apply`, `rollback`, `verify`)."""
+"""Command-line interface for Goodbye Rosetta (`plan`, `apply`, `cleanup`, `rollback`, `verify`)."""
 
 from __future__ import annotations
 
@@ -76,7 +76,7 @@ def cmd_plan(args: argparse.Namespace) -> int:
     _report, plan = _run_plan_stage(args)
     if args.json is None and args.markdown is None:
         if plan["has_automated_work"]:
-            args_apply = ["migration-buddy", "apply"]
+            args_apply = ["goodbye-rosetta", "apply"]
             if args.fast:
                 args_apply.append("--fast")
             for flag, names in plan["explicit_exclusions"].items():
@@ -89,7 +89,7 @@ def cmd_plan(args: argparse.Namespace) -> int:
             else:
                 print(f"Run interactively with recovery enabled using\n  {command}")
         elif plan["has_manual_work"]:
-            print("No programmatic steps needed — work through the user-only items above, then re-run `migration-buddy plan`.")
+            print("No programmatic steps needed — work through the user-only items above, then re-run `goodbye-rosetta plan`.")
         else:
             print("No actions proposed for the items scanned. Review coverage and running processes.")
     return 0
@@ -212,7 +212,7 @@ def cmd_rollback(args: argparse.Namespace) -> int:
                 break
         if target is None:
             print(
-                f"Session '{args.session}' not found in {qroot}. Run `migration-buddy rollback list`.",
+                f"Session '{args.session}' not found in {qroot}. Run `goodbye-rosetta rollback list`.",
                 file=sys.stderr,
             )
             return 1
@@ -361,10 +361,10 @@ def cmd_verify(args: argparse.Namespace) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="migration-buddy",
+        prog="goodbye-rosetta",
         description=(
-            "Assess a Mac's readiness for a Rosetta-free Apple Silicon future "
-            "and safely plan, apply, rollback, and verify the migration."
+            "Goodbye Rosetta (Silicon Migration Buddy): assess a Mac's readiness for a "
+            "Rosetta-free Apple Silicon future and safely plan, apply, cleanup, rollback, and verify the migration."
         ),
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
@@ -467,7 +467,7 @@ def build_parser() -> argparse.ArgumentParser:
         "verify",
         help="Re-scan your Mac and optionally diff progress against a saved `--baseline` JSON.",
     )
-    p_verify.add_argument("--baseline", metavar="JSON_FILE", help="Baseline JSON produced by `migration-buddy plan --json before.json`.")
+    p_verify.add_argument("--baseline", metavar="JSON_FILE", help="Baseline JSON produced by `goodbye-rosetta plan --json before.json`.")
     p_verify.add_argument("--verbose", "-v", action="store_true", help="List individual archived bundles and all scan warnings.")
     p_verify.add_argument("--fast", action="store_true", help="Skip slower system_profiler disk-wide scan.")
     p_verify.add_argument("--json", nargs="?", const="-", default=None, metavar="FILE", help="Output verification result as JSON.")

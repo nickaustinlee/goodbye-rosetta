@@ -2,7 +2,7 @@
 
 Moving `/usr/local` Homebrew, editing shell startup files, and touching root-owned directories on a developer's primary Mac is high-stakes work. Mocked unit tests alone are not enough — macOS permissions, SIP-protected parent directories, Darwin kernel APIs, and live Homebrew behavior regularly diverge from mocked temp directories.
 
-To earn high confidence before running `migration-buddy apply` on any personal Mac, `mac-migration-buddy` is verified across **three testing layers**, culminating in a **17-stage end-to-end integration battery on a real Apple Silicon Mac mini (M1) rented in AWS EC2**.
+To earn high confidence before running `goodbye-rosetta apply` on any personal Mac, **Goodbye Rosetta** (`goodbye-rosetta`) is verified across **three testing layers**, culminating in a **17-stage end-to-end integration battery on a real Apple Silicon Mac mini (M1) rented in AWS EC2**.
 
 ---
 
@@ -62,7 +62,7 @@ To test real macOS behaviors without risking a personal machine, we run [`integr
 | 1 | **Isolated regression suite** | All unit & fault-injection tests executed on the live Apple Silicon guest + clean redacted `plan` | **PASS** | 2s |
 | 2 | **Large tree & conflict recovery drill** | Quarantine & restore of 1,000 files + 128 MiB binary + relative symlink + FIFO pipe; deliberate conflict refusal preserving new edits; retry & idempotent repeated restore | **PASS** | 7s |
 | 3 | **Intel Homebrew & `x86_64` app baseline** | Installs Rosetta 2, bootstraps an authentic `/usr/local` Intel Homebrew prefix (`jq`, `tree`, `oniguruma` `x86_64` bottles) under real `drwxr-xr-x root:wheel /usr/local`, compiles & runs an `x86_64` `.app`, creates a nested symlink, non-Homebrew sentinel file, and `~/.zshrc` PATH override | **PASS** | 18s |
-| 4 | **Dry-run invariants** | Runs `migration-buddy apply --dry-run` and proves zero filesystem changes via SHA-256 snapshots | **PASS** | 23s |
+| 4 | **Dry-run invariants** | Runs `goodbye-rosetta apply --dry-run` and proves zero filesystem changes via SHA-256 snapshots | **PASS** | 23s |
 | 5 | **Side-by-side ARM64 install & login shell** | Pass 1 `apply`: creates verified backup, installs native `arm64` `jq`/`tree` into `/opt/homebrew`, updates `~/.zprofile` and rewrites `~/.zshrc`, declines `/usr/local` retirement, verifies native `arm64` tools directly and inside a fresh `/bin/zsh -lic` login shell | **PASS** | 31s |
 | 6 | **Staged quarantine & verification** | Pass 2 `apply`: confirms packages are `already_satisfied`, stops Intel services, quarantines 23 symlinks + `/usr/local/var/homebrew` unprivileged and `/usr/local/{Homebrew,Cellar,Caskroom}` via scoped `sudo`, preserves the non-Homebrew sentinel file, and verifies `verify --baseline` reports Intel Homebrew resolved with `0` unknowns | **PASS** | 45s |
 | 7 | **Reverse-order byte-identical rollback** | Runs `rollback verify` → `rollback --dry-run` → `rollback` → `rollback verify` newest-first across both sessions; confirms **100% SHA-256 match** between before/after snapshots across all 14 tracked trees, symlinks & shell files, and executes restored Intel `arch -x86_64 /usr/local/bin/jq` | **PASS** | 52s |
@@ -84,7 +84,7 @@ To test real macOS behaviors without risking a personal machine, we run [`integr
 ## Recovery & Integrity Guarantees (and Honest Limits)
 
 **How recovery works:**
-- **v2 checksummed journals:** Sessions live under a private `0700` directory in `~/.migration-buddy/quarantine/<session_id>/`, guarded by `flock` locks and an atomically written (`os.replace` + `fsync`) SHA-256-checksummed `manifest.json`.
+- **v2 checksummed journals:** Sessions live under a private `0700` directory in `~/.goodbye-rosetta/quarantine/<session_id>/`, guarded by `flock` locks and an atomically written (`os.replace` + `fsync`) SHA-256-checksummed `manifest.json`.
 - **Same-volume atomic renames:** Uses Darwin's `renamex_np(..., RENAME_EXCL)` with no copy-and-delete fallback, preserving exact inodes (`st_dev`, `st_ino`) and refusing cross-volume moves.
 - **Two-pass SHA-256 verification:** Trees (file contents, names, relative symlinks, permissions, ownership, and FIFO/socket metadata without opening special files) are hashed before moving and re-verified at session commit before any step is marked `success`.
 - **Conflict-safe restore:** Rollback never overwrites post-migration shell edits or new files occupying a restored path; it leaves the original safely in quarantine, exits nonzero, and blocks `rollback delete` until resolved.

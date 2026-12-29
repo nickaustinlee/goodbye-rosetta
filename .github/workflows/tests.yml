@@ -15,8 +15,8 @@ jobs:
         run: /usr/bin/python3 -B -m unittest discover -s tests -v
       - name: Run offline lab unit tests
         run: /usr/bin/python3 -B -m unittest discover -s infrastructure/aws-mac -p "test_*.py" -v
-      - name: Verify CLI launcher help & syntax
+      - name: Verify CLI launcher, help & syntax
         run: |
-          ./migration-buddy --version
-          ./migration-buddy --help > /dev/null
+          ./goodbye-rosetta --version
+          ./goodbye-rosetta --help > /dev/null
           /usr/bin/python3 -m py_compile integration-tests/run.py

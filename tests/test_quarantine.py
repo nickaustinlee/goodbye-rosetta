@@ -11,7 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from mac_migration_buddy.quarantine import (  # noqa: E402
+from goodbye_rosetta.quarantine import (  # noqa: E402
     QuarantineSession,
     atomic_write,
     list_quarantine_sessions,
@@ -136,7 +136,7 @@ class TestQuarantineAndRollback(unittest.TestCase):
         self.assertTrue(random_dir.is_dir())
 
     def test_cli_flags_default_rollback_and_delete(self) -> None:
-        from mac_migration_buddy.cli import build_parser, normalize_argv
+        from goodbye_rosetta.cli import build_parser, normalize_argv
 
         parser = build_parser()
 

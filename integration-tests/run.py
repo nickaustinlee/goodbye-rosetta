@@ -18,7 +18,7 @@ import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
 PY = "/usr/bin/python3"
-CLI = [PY, "-B", "migration-buddy"]
+CLI = [PY, "-B", "goodbye-rosetta"]
 INTEL = Path("/usr/local")
 NATIVE = Path("/opt/homebrew")
 
@@ -141,7 +141,7 @@ def fixture():
     # EC2 macOS AMIs may create ec2-user shell dotfiles owned by root during AMI init.
     # Log their initial state and normalize ownership/write bits so both fixture setup
     # and shell_destination() safety checks operate on user-owned shell configs.
-    from mac_migration_buddy.quarantine import SHELL_NAMES
+    from goodbye_rosetta.quarantine import SHELL_NAMES
     for name in SHELL_NAMES:
         dotfile = Path.home() / name
         if os.path.lexists(dotfile):
@@ -184,7 +184,7 @@ def native_check():
 
 
 def snapshot():
-    from mac_migration_buddy.quarantine import fingerprint, SHELL_NAMES, INTEL_BREW_DIRS
+    from goodbye_rosetta.quarantine import fingerprint, SHELL_NAMES, INTEL_BREW_DIRS
     paths = [Path.home()/name for name in SHELL_NAMES]
     paths += [Path(p) for p in INTEL_BREW_DIRS]
     paths += [INTEL/p for p in ("bin/brew","bin/jq","bin/tree","var/mb-lab-record","share/mb-fixture/nested/jq")]
@@ -192,9 +192,9 @@ def snapshot():
 
 
 def run_stage(retire):
-    from mac_migration_buddy.audit import run_full_audit
-    from mac_migration_buddy.planner import build_migration_plan
-    from mac_migration_buddy.executor import ApplyExecutor, Result
+    from goodbye_rosetta.audit import run_full_audit
+    from goodbye_rosetta.planner import build_migration_plan
+    from goodbye_rosetta.executor import ApplyExecutor, Result
     audit = run_full_audit()
     check(audit["coverage"]["homebrew"]=="complete" and audit["homebrew"]["intel_brew_present"],
           "Missing usable Intel audit")
@@ -230,7 +230,7 @@ def run_stage(retire):
 
 def recovery_drill():
     """Exercise the host filesystem in a private workspace before touching brew."""
-    from mac_migration_buddy.quarantine import (
+    from goodbye_rosetta.quarantine import (
         QuarantineSession, fingerprint, restore_quarantine_session, verify_quarantine_session,
     )
     tree = ROOT/"payload"
@@ -386,10 +386,10 @@ def export_and_exclusions(before_hashes):
 
 def plugin_full_lifecycle():
     """Exercise real CLI apply -> rollback list -> verify -> restore -> rollback delete on an older user plugin."""
-    from mac_migration_buddy.audit import run_full_audit
-    from mac_migration_buddy.planner import build_migration_plan
-    from mac_migration_buddy.executor import ApplyExecutor, Result
-    from mac_migration_buddy.quarantine import fingerprint
+    from goodbye_rosetta.audit import run_full_audit
+    from goodbye_rosetta.planner import build_migration_plan
+    from goodbye_rosetta.executor import ApplyExecutor, Result
+    from goodbye_rosetta.quarantine import fingerprint
 
     fw = Path.home()/"Library/Frameworks/MigrationBuddyLegacy.framework"
     qroot = ROOT/"plugin-quarantine"
@@ -431,13 +431,13 @@ def plugin_full_lifecycle():
 
 def shell_conflict_preservation():
     """Verify real rollback preserves later edits to ~/.zshrc and blocks delete until resolved."""
-    from mac_migration_buddy.quarantine import QuarantineSession, atomic_write
+    from goodbye_rosetta.quarantine import QuarantineSession, atomic_write
 
     rc = Path.home()/".zshrc"
     orig_bytes = rc.read_bytes()
     qroot = ROOT/"shell-conflict-q"
     try:
-        migrated = orig_bytes + b"\n# migration-buddy test marker\n"
+        migrated = orig_bytes + b"\n# goodbye-rosetta test marker\n"
         later_edit = migrated + b"# user later edit that must never be lost\n"
         session = QuarantineSession(root=qroot)
         with session.applying():
@@ -470,7 +470,7 @@ def shell_conflict_preservation():
 
 def brew_services_check():
     """Verify Intel brew services JSON output parses cleanly with ApplyExecutor._services on macOS."""
-    from mac_migration_buddy.executor import ApplyExecutor
+    from goodbye_rosetta.executor import ApplyExecutor
     raw = subprocess.check_output([str(INTEL/"bin/brew"), "services", "list", "--json"], text=True, timeout=60)
     parsed = ApplyExecutor._services(raw)
     check(isinstance(parsed, list), "Expected list from brew services JSON parser")
@@ -479,10 +479,10 @@ def brew_services_check():
 def vagrant_full_lifecycle():
     """Exercise root-owned /opt/vagrant quarantine -> rollback -> restore -> --sudo-vagrant purge."""
     from unittest.mock import patch
-    from mac_migration_buddy.audit import run_full_audit
-    from mac_migration_buddy.planner import build_migration_plan
-    from mac_migration_buddy.executor import ApplyExecutor, Result
-    from mac_migration_buddy.quarantine import fingerprint
+    from goodbye_rosetta.audit import run_full_audit
+    from goodbye_rosetta.planner import build_migration_plan
+    from goodbye_rosetta.executor import ApplyExecutor, Result
+    from goodbye_rosetta.quarantine import fingerprint
 
     vroot = Path("/opt/vagrant")
     vlink = Path("/usr/local/bin/vagrant")
@@ -547,7 +547,7 @@ def vagrant_full_lifecycle():
 
 def active_git_quarantine_purge(restored_sessions):
     """Verify rollback delete removes restored brew sessions AND active sessions with 0444 git packfiles."""
-    from mac_migration_buddy.quarantine import QuarantineSession
+    from goodbye_rosetta.quarantine import QuarantineSession
 
     # 1. Permanently clean up the restored Homebrew & shell sessions from Stage 7
     for session in restored_sessions:
@@ -580,7 +580,7 @@ def active_git_quarantine_purge(restored_sessions):
 
 def local_data_dir_protection():
     """Verify /usr/local/var/mysql & future postgresql@18 trigger warnings and stay excluded from quarantine."""
-    from mac_migration_buddy.quarantine import QuarantineSession, INTEL_BREW_DIRS, INTEL_BREW_SYMLINK_PARENTS
+    from goodbye_rosetta.quarantine import QuarantineSession, INTEL_BREW_DIRS, INTEL_BREW_SYMLINK_PARENTS
 
     mysql_dir = INTEL / "var/mysql"
     pg18_dir = INTEL / "var/postgresql@18"
@@ -612,8 +612,8 @@ def local_data_dir_protection():
 
 
 def cleanup_full_lifecycle():
-    """Exercise `migration-buddy cleanup` (dry-run, zero-sudo quarantine, Finder-reveal routing, rollback & delete)."""
-    from mac_migration_buddy.quarantine import fingerprint
+    """Exercise `goodbye-rosetta cleanup` (dry-run, zero-sudo quarantine, Finder-reveal routing, rollback & delete)."""
+    from goodbye_rosetta.quarantine import fingerprint
 
     fake_conda = Path.home() / "anaconda2"
     fake_root_conda = Path("/opt/anaconda3")
@@ -702,7 +702,7 @@ def suite():
     diff = json.loads((OUT/"after.json").read_text())
     check(diff["categories"].get("Intel Homebrew",{}).get("resolved"), "Homebrew was not verified resolved")
     checkpoint("staged quarantine and verification","UNKNOWN" if rc else "PASS")
-    from mac_migration_buddy.quarantine import restore_quarantine_session
+    from goodbye_rosetta.quarantine import restore_quarantine_session
     for session in (second,first):
         scope = ["--quarantine-dir",session.root,"--session",session.session_id]
         command(*CLI,"rollback","verify",*scope)

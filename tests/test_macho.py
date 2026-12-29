@@ -10,7 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from mac_migration_buddy.macho import (  # noqa: E402
+from goodbye_rosetta.macho import (  # noqa: E402
     FAT_MAGIC,
     FAT_MAGIC_64,
     MH_CIGAM_64,

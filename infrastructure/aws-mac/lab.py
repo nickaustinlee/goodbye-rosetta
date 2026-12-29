@@ -29,8 +29,8 @@ def digest(path):
 
 
 def bundle(dest):
-    files = [ROOT / "migration-buddy"]
-    for area, pattern in (("src/mac_migration_buddy", "*.py"), ("tests", "test_*.py"),
+    files = [ROOT / "goodbye-rosetta"]
+    for area, pattern in (("src/goodbye_rosetta", "*.py"), ("tests", "test_*.py"),
                           ("integration-tests", "*.py"), ("integration-tests", "*.sh")):
         files.extend(sorted((ROOT / area).glob(pattern)))
     with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as z:

@@ -13,9 +13,9 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from mac_migration_buddy import executor as ex
-from mac_migration_buddy.planner import build_migration_plan
-from mac_migration_buddy.quarantine import restore_quarantine_session
+from goodbye_rosetta import executor as ex
+from goodbye_rosetta.planner import build_migration_plan
+from goodbye_rosetta.quarantine import restore_quarantine_session
 
 
 class ExecutorTests(unittest.TestCase):
@@ -297,7 +297,7 @@ class ExecutorTests(unittest.TestCase):
                 patch.object(another, "_step_cleanup_leftovers") as cleanup, \
                 patch.object(another, "_step_migrate_vagrant",
                              side_effect=lambda _: another.quarantine.quarantine_path(self.arm)), \
-                patch("mac_migration_buddy.quarantine._move", side_effect=OSError("interruption")):
+                patch("goodbye_rosetta.quarantine._move", side_effect=OSError("interruption")):
             self.assertEqual(another.execute(plan), 1)
             cleanup.assert_not_called()
             self.assertTrue(self.arm.exists())
@@ -412,7 +412,7 @@ class ExecutorTests(unittest.TestCase):
         self.interact.assert_not_called()
 
     def test_commit_failure_leaves_unverified_status_in_journal(self):
-        with patch("mac_migration_buddy.quarantine._verify_files", side_effect=ValueError("changed at commit")):
+        with patch("goodbye_rosetta.quarantine._verify_files", side_effect=ValueError("changed at commit")):
             self.assertEqual(self.apply(), 1)
         self.assertNotIn("Finished selected steps", self.output.getvalue())
         data = json.loads(self.app.quarantine.manifest_path.read_text())

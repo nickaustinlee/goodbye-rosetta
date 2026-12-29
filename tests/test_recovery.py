@@ -14,8 +14,8 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from mac_migration_buddy import quarantine as q
-from mac_migration_buddy.cli import main
+from goodbye_rosetta import quarantine as q
+from goodbye_rosetta.cli import main
 
 
 class RecoveryTests(unittest.TestCase):

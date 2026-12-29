@@ -16,7 +16,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from mac_migration_buddy import audit, cli, planner, report, utils
+from goodbye_rosetta import audit, cli, planner, report, utils
 
 
 real_rosetta_scan = audit.audit_running_rosetta
@@ -117,7 +117,7 @@ class ReportingTests(unittest.TestCase):
             # Parse only. No exported script or migration workflow is run.
             checked = subprocess.run(["/bin/bash", "-n"], input=script, text=True, capture_output=True)
             self.assertEqual(checked.returncode, 0, checked.stderr)
-            launch, sources = script.split(" 3<<'MIGRATION_BUDDY_SOURCE_END'\n", 1)
+            launch, sources = script.split(" 3<<'GOODBYE_ROSETTA_SOURCE_END'\n", 1)
             command = shlex.split(launch[launch.index("exec /usr/bin/python3"):])
             self.assertEqual("--no-rollback" in command, not preserve)
             self.assertIn("apply", command)
@@ -371,7 +371,7 @@ class ReportingTests(unittest.TestCase):
         current["homebrew"] = dict(current["homebrew"], intel_brew_present=False, intel_formula_count=0, intel_cask_count=0)
         current["applications"] = dict(current["applications"], leftover_intel_apps=list(baseline["applications"]["leftover_intel_apps"]))
         current["running_rosetta"] = [{
-            "path": str(self.home / ".migration-buddy/quarantine/session1/deleted/000001-000001/node"),
+            "path": str(self.home / ".goodbye-rosetta/quarantine/session1/deleted/000001-000001/node"),
             "name": "node", "binary_status": "intel_only", "rosetta_ancestor": "", "pids": [42],
         }]
         diff = audit.diff_reports(baseline, current)
@@ -385,4 +385,4 @@ class ReportingTests(unittest.TestCase):
         self.assertIn("pre-migration process still in memory", compact)
         self.assertIn("must be manually", compact.replace("delete them manually", "must be manually"))
         self.assertIn("not caused by files sitting in quarantine", compact)
-        self.assertIn("migration-buddy rollback delete", compact)
+        self.assertIn("goodbye-rosetta rollback delete", compact)

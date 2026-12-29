@@ -1,4 +1,4 @@
-"""Isolated tests for `migration-buddy cleanup` (zero-sudo quarantine, Finder reveal, protection)."""
+"""Isolated tests for `goodbye-rosetta cleanup` (zero-sudo quarantine, Finder reveal, protection)."""
 
 from __future__ import annotations
 
@@ -13,9 +13,9 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from mac_migration_buddy import cleanup as cl
-from mac_migration_buddy.cli import main
-from mac_migration_buddy.quarantine import (
+from goodbye_rosetta import cleanup as cl
+from goodbye_rosetta.cli import main
+from goodbye_rosetta.quarantine import (
     fingerprint,
     purge_quarantine_session,
     restore_quarantine_session,
@@ -164,7 +164,7 @@ class CleanupTests(unittest.TestCase):
         answers = iter(["y", "n", "y", "y", "y"])
         with contextlib.redirect_stdout(io.StringIO()), \
                 patch("builtins.input", side_effect=lambda _: next(answers)), \
-                patch("mac_migration_buddy.cleanup.subprocess.run") as open_mock:
+                patch("goodbye_rosetta.cleanup.subprocess.run") as open_mock:
             exe = cl.CleanupExecutor(dry_run=False, quarantine_root=self.qroot, use_color=False)
             self.assertEqual(exe.execute(plan), 0)
 
@@ -226,7 +226,7 @@ class CleanupTests(unittest.TestCase):
     def test_cli_cleanup_dry_run(self):
         out = io.StringIO()
         with contextlib.redirect_stdout(out), \
-                patch("mac_migration_buddy.cli.run_full_audit", return_value=self.report), \
+                patch("goodbye_rosetta.cli.run_full_audit", return_value=self.report), \
                 patch.object(Path, "lstat", self._fake_lstat_with_root_shared()):
             rc = main(["cleanup", "--dry-run", "--no-color", "--quarantine-dir", str(self.qroot)])
         self.assertEqual(rc, 0)

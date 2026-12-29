@@ -70,7 +70,7 @@ class ApplyExecutor:
         self.opt_targets = {}
         self.services_touched = False
         ts = new_session_id()
-        self.backup_dir = Path.home() / f"migration-buddy-backup-{ts}"
+        self.backup_dir = Path.home() / f"goodbye-rosetta-backup-{ts}"
         if self.preserve_rollback:
             self.quarantine = QuarantineSession(
                 root=self.quarantine_root,
@@ -131,7 +131,7 @@ class ApplyExecutor:
 
         tmp_path: Optional[Path] = None
         try:
-            with tempfile.NamedTemporaryFile(prefix="migration-buddy-", suffix=".sh", delete=False) as tf:
+            with tempfile.NamedTemporaryFile(prefix="goodbye-rosetta-", suffix=".sh", delete=False) as tf:
                 tmp_path = Path(tf.name)
             dl = subprocess.run(["curl", "-fsSL", url, "-o", str(tmp_path)], check=False)
             if dl.returncode != 0:
@@ -203,7 +203,7 @@ class ApplyExecutor:
         rc, arm, _ = run_cmd(["sysctl", "-n", "hw.optional.arm64"])
         if translated == "1" or (not rc and arm == "1"):
             self._err("This shell is translated. Restart in a native Apple Silicon terminal, "
-                      "then run migration-buddy apply.")
+                      "then run goodbye-rosetta apply.")
         else:
             self._err("Apply requires Apple Silicon hardware. On an Intel Mac use plan only.")
         return False
@@ -288,7 +288,7 @@ class ApplyExecutor:
                 self._ok("Verified the recorded files and saved the recovery journal.")
             self._ok("Finished selected steps. Review any skipped or manual items.")
         if self.quarantine and not self.dry_run and self.quarantine.manifest["actions"]:
-            self._info("Review recovery with: migration-buddy rollback --dry-run "
+            self._info("Review recovery with: goodbye-rosetta rollback --dry-run "
                        f"--quarantine-dir {shlex.quote(str(self.quarantine.root))} "
                        f"--session {self.quarantine.session_id}")
         return int(failed)

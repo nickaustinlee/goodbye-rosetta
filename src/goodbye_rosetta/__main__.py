@@ -1,4 +1,4 @@
-"""Allow running via `python3 -m mac_migration_buddy`."""
+"""Allow running via `python3 -m goodbye_rosetta`."""
 
 from __future__ import annotations
 

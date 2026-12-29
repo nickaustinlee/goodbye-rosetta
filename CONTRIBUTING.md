@@ -1,10 +1,10 @@
-# Contributing to Mac Migration Buddy
+# Contributing to Goodbye Rosetta
 
 Thanks for helping make Apple Silicon migrations safer for everyone!
 
 ## Principles
 
-- **Zero third-party runtime dependencies:** Everything under `src/mac_migration_buddy/` must run on Apple's built-in `/usr/bin/python3` (Python 3.9+ standard library only).
+- **Zero third-party runtime dependencies:** Everything under `src/goodbye_rosetta/` must run on Apple's built-in `/usr/bin/python3` (Python 3.9+ standard library only).
 - **Safety over convenience:** Never weaken prerequisite checks, SHA-256 verification, conflict preservation, or scoped `sudo` boundaries.
 - **No personal data in commits:** Never commit local audit outputs (`before*.json`, `report*.md`, `lab-results/`), usernames, or machine-specific paths. Use `--redact-home` when sharing reports in issues.
 

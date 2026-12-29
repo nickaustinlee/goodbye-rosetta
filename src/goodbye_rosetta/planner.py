@@ -2,7 +2,7 @@
 
 Takes any Mac's audit report and produces:
   1. A structured migration plan (automated_steps, manual_steps, non_blocking_notes)
-     used by both `migration-buddy plan` and `migration-buddy apply`.
+     used by both `goodbye-rosetta plan` and `goodbye-rosetta apply`.
   2. Optional standalone Bash script export (`--save-script`) for users who prefer
      to inspect and edit a flat shell script before running it.
 """
@@ -136,7 +136,7 @@ def build_migration_plan(
     apps_block = report.get("applications", {})
 
     # ------------------------------------------------------------------
-    # AUTOMATED / PROGRAMMATIC STEPS (executable by `migration-buddy apply`)
+    # AUTOMATED / PROGRAMMATIC STEPS (executable by `goodbye-rosetta apply`)
     # ------------------------------------------------------------------
 
     has_brew_migration = bool(brew.get("intel_brew_present"))
@@ -153,7 +153,7 @@ def build_migration_plan(
             "destructive": False,
             "summary": (
                 "Saves Brewfile, leaves, casks, taps, services, exclusions, optional npm inventory, "
-                "and copies of shell startup files into ~/migration-buddy-backup-<timestamp>/."
+                "and copies of shell startup files into ~/goodbye-rosetta-backup-<timestamp>/."
             ),
             "details": {
                 "shell_files": brew_plan["shell_files"],
@@ -268,8 +268,8 @@ def build_migration_plan(
             brew_remove_title = "Quarantine legacy Intel Homebrew (/usr/local) for rollback [extra confirmation]"
             brew_remove_summary = (
                 "Stops Intel brew services and moves /usr/local Homebrew directories & symlink map "
-                "into the rollback quarantine (reversible via `migration-buddy rollback`; permanent "
-                f"deletion via `migration-buddy rollback delete`).{data_warn}"
+                "into the rollback quarantine (reversible via `goodbye-rosetta rollback`; permanent "
+                f"deletion via `goodbye-rosetta rollback delete`).{data_warn}"
             )
         else:
             brew_remove_title = "Uninstall legacy Intel Homebrew (/usr/local) [extra confirmation]"
@@ -504,8 +504,8 @@ def build_migration_plan(
 # contains plain, reviewable module sources. stdin stays available for confirmations.
 _BOOTSTRAP = """import os, sys, tempfile
 from pathlib import Path
-with tempfile.TemporaryDirectory(prefix="migration-buddy-") as work:
-    package = Path(work) / "mac_migration_buddy"
+with tempfile.TemporaryDirectory(prefix="goodbye-rosetta-") as work:
+    package = Path(work) / "goodbye_rosetta"
     package.mkdir()
     with os.fdopen(3, encoding="utf-8") as bundle:
         for line in bundle:
@@ -513,7 +513,7 @@ with tempfile.TemporaryDirectory(prefix="migration-buddy-") as work:
                 output = package / Path(line.split()[-1]).name
                 output.write_text(bundle.read(int(line.split()[2])), encoding="utf-8")
     sys.path.insert(0, work)
-    from mac_migration_buddy.cli import main
+    from goodbye_rosetta.cli import main
     raise SystemExit(main(sys.argv[1:]))
 """
 
@@ -531,7 +531,7 @@ def generate_bash_script(report: Dict[str, Any], plan: Dict[str, Any]) -> str:
         args.append("--fast")
     lines = [
         "#!/bin/bash", "set -euo pipefail",
-        "# Mac Migration Buddy. Re-scans and asks for confirmation before applying.",
+        "# Goodbye Rosetta (Silicon Migration Buddy). Re-scans and asks for confirmation before applying.",
         "# Usage: bash migrate.sh [--dry-run]",
         "# Rollback quarantine enabled" if preserve else "# WARNING: permanent mode (--no-rollback)",
         "# Original plan for review. The new scan determines what will run.",
@@ -542,13 +542,13 @@ def generate_bash_script(report: Dict[str, Any], plan: Dict[str, Any]) -> str:
         'if (( $# > 1 )) || [[ $# == 1 && "$1" != --dry-run && "$1" != -n ]]; then',
         '  echo "Usage: bash migrate.sh [--dry-run]" >&2', '  exit 2', 'fi',
         'exec /usr/bin/python3 -I -B -c ' + shlex.quote(_BOOTSTRAP) + " " +
-        shlex.join(args) + ' "$@" 3<<\'MIGRATION_BUDDY_SOURCE_END\'',
+        shlex.join(args) + ' "$@" 3<<\'GOODBYE_ROSETTA_SOURCE_END\'',
     ]
     for module in ("__init__", "utils", "macho", "audit", "report", "quarantine",
                    "executor", "planner", "cleanup", "cli"):
         source = Path(__file__).with_name(module + ".py").read_text(encoding="utf-8")
-        if "MIGRATION_BUDDY_SOURCE_END" in source.splitlines():
+        if "GOODBYE_ROSETTA_SOURCE_END" in source.splitlines():
             raise ValueError("Unexpected bundle delimiter")
         lines.extend([f"# MODULE {len(source)} {module}.py", source])
-    lines.append("MIGRATION_BUDDY_SOURCE_END")
+    lines.append("GOODBYE_ROSETTA_SOURCE_END")
     return "\n".join(lines) + "\n"

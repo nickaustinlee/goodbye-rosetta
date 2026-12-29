@@ -12,10 +12,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from mac_migration_buddy.audit import diff_reports, inspect_app_bundle  # noqa: E402
-from mac_migration_buddy.macho import FAT_MAGIC, MH_CIGAM_64  # noqa: E402
-from mac_migration_buddy.planner import build_migration_plan, generate_bash_script  # noqa: E402
-from mac_migration_buddy.utils import redact_home  # noqa: E402
+from goodbye_rosetta.audit import diff_reports, inspect_app_bundle  # noqa: E402
+from goodbye_rosetta.macho import FAT_MAGIC, MH_CIGAM_64  # noqa: E402
+from goodbye_rosetta.planner import build_migration_plan, generate_bash_script  # noqa: E402
+from goodbye_rosetta.utils import redact_home  # noqa: E402
 
 
 def _thin_bytes(cputype: int) -> bytes:

@@ -61,7 +61,7 @@ def render_plan_terminal(
     cli = report["cli_and_runtimes"]
     lift = report["lift_assessment"]
 
-    add(f"{c.BOLD}Mac Migration Buddy — Readiness Inspection & Migration Plan{c.RESET}")
+    add(f"{c.BOLD}Goodbye Rosetta — Readiness Inspection & Migration Plan{c.RESET}")
     add(f"{c.DIM}Read-only scan completed in {report['scan_seconds']:.2f}s{c.RESET}")
 
     if incomplete_scans(report):
@@ -168,8 +168,8 @@ def render_plan_terminal(
     elif not incomplete_scans(report) and not report.get("scan_warnings"):
         add("  No scored blockers. Check any remaining review items below.")
 
-    # 4. Programmatic Actions (what `migration-buddy apply` WILL automate)
-    header("4. Programmatic Migration Plan (Automated by `migration-buddy apply`)")
+    # 4. Programmatic Actions (what `goodbye-rosetta apply` WILL automate)
+    header("4. Programmatic Migration Plan (Automated by `goodbye-rosetta apply`)")
     auto_steps = plan["automated_steps"]
     if auto_steps:
         add(f"  {c.GREEN}{len(auto_steps)} step(s) can be executed programmatically with interactive confirmations:{c.RESET}")
@@ -239,7 +239,7 @@ def render_plan_markdown(
     lift = report["lift_assessment"]
 
     lines: List[str] = [
-        "# Mac Migration Buddy — Apple Silicon Readiness & Migration Plan",
+        "# Goodbye Rosetta — Apple Silicon Readiness & Migration Plan",
         "",
         f"- **Chip / Model:** {sys_info['chip']} (`{sys_info['model']}`, `{sys_info['arch']}`)",
         f"- **macOS:** {sys_info['macos_version']} (Build `{sys_info['build_version']}`)",
@@ -259,7 +259,7 @@ def render_plan_markdown(
         f"| Active Intel LaunchAgents / LaunchDaemons | {sum(1 for x in report['launch_items'] if not x['disabled'])} |",
         f"| Homebrew | {'**Intel at `/usr/local`** (' + str(brew['intel_formula_count']) + ' formulae, ' + str(len(brew['intel_leaves'])) + ' leaves)' if brew['intel_brew_present'] else ('Native `/opt/homebrew`' if brew['arm_brew_present'] else 'Not installed')} |",
         "",
-        "## Programmatic Plan (Automated by `migration-buddy apply`)",
+        "## Programmatic Plan (Automated by `goodbye-rosetta apply`)",
         "",
     ]
 
@@ -320,13 +320,17 @@ def _group_archive_paths(paths: List[str]) -> List[str]:
 
 
 def _annotate_rosetta_path(item: str) -> str:
-    if "/.migration-buddy/quarantine/" in item or "/quarantine/" in item and "/deleted/" in item:
+    if (
+        "/.goodbye-rosetta/quarantine/" in item
+        or "/.migration-buddy/quarantine/" in item
+        or ("/quarantine/" in item and "/deleted/" in item)
+    ):
         return f"{item}  (pre-migration process still in memory — restart app/IDE or reboot to clear)"
     return item
 
 
 def render_verify_diff(diff: Dict[str, Any], use_color: bool = True, verbose: bool = False) -> str:
-    """Render before/after comparison for `migration-buddy verify --baseline`."""
+    """Render before/after comparison for `goodbye-rosetta verify --baseline`."""
     c = Colors(use_color)
     brew_counts = diff.get("homebrew_resolved_counts")
     resolved_parts: List[str] = []
@@ -367,7 +371,7 @@ def render_verify_diff(diff: Dict[str, Any], use_color: bool = True, verbose: bo
     resolved_summary = ", ".join(resolved_parts) if resolved_parts else "none yet"
     remaining_summary = ", ".join(rem_parts) if rem_parts else "none"
     lines = [
-        f"{c.BOLD}Mac Migration Buddy — Before vs. After Verification{c.RESET}",
+        f"{c.BOLD}Goodbye Rosetta — Before vs. After Verification{c.RESET}",
         f"  Baseline Lift : {diff['baseline_level']} (score: {diff['baseline_score']})",
         f"  Current Lift  : {diff['current_level']} (score: {diff['current_score']})",
         f"  Resolved      : {c.GREEN}{resolved_summary}{c.RESET}",
@@ -431,15 +435,15 @@ def render_verify_diff(diff: Dict[str, Any], use_color: bool = True, verbose: bo
     if diff["total_remaining"] > 0:
         footer.append(
             "Remaining items above are outstanding manual / user-only items (third-party apps, custom builds, "
-            "old archives/runtimes, or vendor-managed helpers) that `migration-buddy` does not remove automatically "
+            "old archives/runtimes, or vendor-managed helpers) that `goodbye-rosetta` does not remove automatically "
             "— review and update or delete them manually if unused (they are not caused by files sitting in quarantine)."
         )
     if grouped_archives:
-        footer.append("Run `migration-buddy verify --baseline <file> --verbose` to list every individual archived bundle.")
+        footer.append("Run `goodbye-rosetta verify --baseline <file> --verbose` to list every individual archived bundle.")
     if diff["total_resolved"] > 0:
         footer.append(
             "Once you've used your migrated Mac for a few days and everything works cleanly, reclaim quarantine disk space with "
-            "`migration-buddy rollback list` and `migration-buddy rollback delete`."
+            "`goodbye-rosetta rollback list` and `goodbye-rosetta rollback delete`."
         )
     if footer:
         lines.append(f"{c.BOLD}=== Next Steps & Notes ==={c.RESET}")

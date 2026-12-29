@@ -186,7 +186,7 @@ class Offline(unittest.TestCase):
             with zipfile.ZipFile(archive) as z:
                 self.assertIn("integration-tests/run.py",z.namelist())
                 for name in z.namelist():
-                    self.assertTrue(name=="migration-buddy" or name.endswith(".py"))
+                    self.assertTrue(name=="goodbye-rosetta" or name.endswith(".py"))
                     compile(z.read(name),name,"exec")
 
     def test_collector_verifies_downloads_and_final_status(self):
