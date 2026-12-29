@@ -427,13 +427,16 @@ class RecoveryTests(unittest.TestCase):
                 if path == saved and kw.get("follow_symlinks", True):
                     return unittest.mock.Mock(st_uid=0, st_mode=actual.st_mode)
                 return actual
-            def fake_sudo(cmd, check, cwd=None):
-                self.assertTrue(check)
+            def fake_sudo(cmd, check=False, cwd=None, **kw):
+                if cmd == ["/usr/bin/sudo", "-n", "/usr/bin/true"]:
+                    return unittest.mock.Mock(returncode=1)
                 if cmd == ["/usr/bin/sudo", "-v"]:
-                    return
+                    return unittest.mock.Mock(returncode=0)
+                self.assertTrue(check)
                 self.assertEqual(cmd, ["/usr/bin/sudo", "-n", "/bin/rm", "./-file"])
                 self.assertEqual(cwd, saved)
                 (saved / "-file").unlink()
+                return unittest.mock.Mock(returncode=0)
             args = ["rollback", "delete", "--quarantine-dir", str(self.root), "--sudo-vagrant"]
             with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()), \
                     patch.object(q.os, "access", side_effect=lambda p, mode: p != saved), \
@@ -448,7 +451,7 @@ class RecoveryTests(unittest.TestCase):
                 self.assertTrue((saved / "-file").exists())
                 with patch("builtins.input", side_effect=["yes", "yes"]):
                     self.assertEqual(main(args), 0)
-                self.assertEqual(sudo.call_count, 2)
+                self.assertEqual(sudo.call_count, 3)
                 self.assertFalse(self.session.session_dir.exists())
 
     def test_intel_homebrew_root_owned_parent_uses_scoped_sudo_for_dirs_only(self):

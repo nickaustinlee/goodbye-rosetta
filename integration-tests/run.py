@@ -476,6 +476,134 @@ def brew_services_check():
     check(isinstance(parsed, list), "Expected list from brew services JSON parser")
 
 
+def vagrant_full_lifecycle():
+    """Exercise root-owned /opt/vagrant quarantine -> rollback -> restore -> --sudo-vagrant purge."""
+    from unittest.mock import patch
+    from mac_migration_buddy.audit import run_full_audit
+    from mac_migration_buddy.planner import build_migration_plan
+    from mac_migration_buddy.executor import ApplyExecutor, Result
+    from mac_migration_buddy.quarantine import fingerprint
+
+    vroot = Path("/opt/vagrant")
+    vlink = Path("/usr/local/bin/vagrant")
+    check(not os.path.lexists(vroot) and not os.path.lexists(vlink), "Unexpected pre-existing Vagrant")
+    qroot = ROOT / "vagrant-quarantine"
+    tmp_bin = ROOT / "vagrant_x86_64"
+    try:
+        compile_bin("int main(void){return 0;}\n", tmp_bin, "x86_64")
+        command("/usr/bin/sudo", "-n", "/bin/mkdir", "-p", vroot / "bin")
+        command("/usr/bin/sudo", "-n", "/bin/cp", tmp_bin, vroot / "bin/vagrant")
+        command("/usr/bin/sudo", "-n", "/bin/chmod", "0755", vroot / "bin/vagrant")
+        command("/usr/bin/sudo", "-n", "/usr/sbin/chown", "-R", "root:wheel", vroot)
+        vlink.symlink_to(vroot / "bin/vagrant")
+        initial_root_hash = fingerprint(vroot)
+        initial_link_hash = fingerprint(vlink)
+
+        aud = run_full_audit(include_system_profiler=False)
+        plan = build_migration_plan(aud)
+        vsteps = [s for s in plan["automated_steps"] if s["id"] == "migrate_vagrant"]
+        check(len(vsteps) == 1, f"Intel Vagrant not detected in automated_steps: {plan['automated_steps']}")
+        mini_plan = dict(plan, automated_steps=vsteps)
+
+        # Pass 1: Quarantine -> verify -> restore -> verify -> rollback delete (restored)
+        exe = ApplyExecutor(quarantine_root=qroot, use_color=False)
+        exe._confirm = lambda prompt: "/opt/vagrant" in prompt
+        with patch("builtins.input", return_value="2"):
+            check(exe.execute(mini_plan) == 0, "Vagrant quarantine failed")
+        check(exe.results["migrate_vagrant"] == Result.SUCCESS
+              and not os.path.lexists(vroot) and not os.path.lexists(vlink),
+              "Vagrant was not quarantined")
+        sid = exe.quarantine.session_id
+        scope = ["--quarantine-dir", str(qroot), "--session", sid]
+        command(*CLI, "rollback", "verify", *scope)
+        command(*CLI, "rollback", "--dry-run", *scope)
+        command(*CLI, "rollback", *scope, input_text="y\n")
+        check(fingerprint(vroot) == initial_root_hash and fingerprint(vlink) == initial_link_hash,
+              "Restored Vagrant hash mismatch")
+        command(*CLI, "rollback", "verify", *scope)
+        command(*CLI, "rollback", "delete", *scope, input_text="y\n")
+        check(not (qroot / sid).exists(), "Failed to delete restored Vagrant session")
+
+        # Pass 2: Quarantine active session -> delete without --sudo-vagrant refuses -> --sudo-vagrant succeeds
+        aud2 = run_full_audit(include_system_profiler=False)
+        plan2 = build_migration_plan(aud2)
+        mini_plan2 = dict(plan2, automated_steps=[s for s in plan2["automated_steps"] if s["id"] == "migrate_vagrant"])
+        exe2 = ApplyExecutor(quarantine_root=qroot, use_color=False)
+        exe2._confirm = lambda prompt: "/opt/vagrant" in prompt
+        with patch("builtins.input", return_value="2"):
+            check(exe2.execute(mini_plan2) == 0, "Second Vagrant quarantine failed")
+        sid2 = exe2.quarantine.session_id
+        scope2 = ["--quarantine-dir", str(qroot), "--session", sid2]
+        rc_no_sudo = command(*CLI, "rollback", "delete", *scope2, ok=(1,), input_text="y\n")
+        check(rc_no_sudo == 1 and (qroot / sid2).exists(),
+              "rollback delete should refuse root-owned Vagrant without --sudo-vagrant")
+        command(*CLI, "rollback", "delete", "--sudo-vagrant", *scope2, input_text="y\ny\n")
+        check(not (qroot / sid2).exists(), "rollback delete --sudo-vagrant failed to remove Vagrant quarantine")
+    finally:
+        vlink.unlink(missing_ok=True)
+        if os.path.lexists(vroot):
+            command("/usr/bin/sudo", "-n", "/bin/rm", "-rf", vroot)
+
+
+def active_git_quarantine_purge(restored_sessions):
+    """Verify rollback delete removes restored brew sessions AND active sessions with 0444 git packfiles."""
+    from mac_migration_buddy.quarantine import QuarantineSession
+
+    # 1. Permanently clean up the restored Homebrew & shell sessions from Stage 7
+    for session in restored_sessions:
+        scope = ["--quarantine-dir", str(session.root), "--session", session.session_id]
+        command(*CLI, "rollback", "delete", *scope, input_text="y\n")
+        check(not session.session_dir.exists(), f"Failed to delete restored session {session.session_id}")
+
+    # 2. Quarantine an active tree containing a packed Git repo (0444 pack/idx files) and purge without sudo
+    repo = ROOT / "git-pack-payload"
+    repo.mkdir()
+    command("git", "-C", repo, "init", "-q")
+    command("git", "-C", repo, "config", "user.email", "lab@example.com")
+    command("git", "-C", repo, "config", "user.name", "Lab")
+    (repo / "README.md").write_text("packed object test\n")
+    command("git", "-C", repo, "add", "README.md")
+    command("git", "-C", repo, "commit", "-q", "-m", "init")
+    command("git", "-C", repo, "gc", "--aggressive", "--quiet")
+    packs = list((repo / ".git/objects/pack").glob("*.pack"))
+    check(bool(packs), "Expected git packfile with read-only permissions")
+
+    qroot = ROOT / "git-purge-q"
+    session = QuarantineSession(root=qroot)
+    with session.applying():
+        session.quarantine_path(repo, reason="active git repo with 0444 packfiles")
+    scope = ["--quarantine-dir", str(qroot), "--session", session.session_id]
+    command(*CLI, "rollback", "verify", *scope)
+    command(*CLI, "rollback", "delete", *scope, input_text="y\n")
+    check(not session.session_dir.exists(), "Active quarantine with 0444 git packfiles failed to delete")
+
+
+def local_data_dir_protection():
+    """Verify /usr/local/var/mysql triggers database backup warning and is excluded from Homebrew quarantine."""
+    from mac_migration_buddy.quarantine import QuarantineSession, INTEL_BREW_DIRS, INTEL_BREW_SYMLINK_PARENTS
+
+    mysql_dir = INTEL / "var/mysql"
+    check(not os.path.lexists(mysql_dir), "Unexpected pre-existing /usr/local/var/mysql")
+    try:
+        mysql_dir.mkdir(parents=True)
+        (mysql_dir / "ibdata1").write_bytes(b"synthetic mysql table\n")
+        command(*CLI, "plan", "--fast", "--json", OUT / "mysql-warning.json")
+        data = json.loads((OUT / "mysql-warning.json").read_text())
+        check("/usr/local/var/mysql" in data["audit"]["homebrew"]["intel_data_dirs"],
+              "Missing /usr/local/var/mysql in intel_data_dirs")
+        retire_step = next(s for s in data["plan"]["automated_steps"] if s["id"] == "uninstall_intel_homebrew")
+        check("/usr/local/var/mysql" in retire_step["details"]["data_dirs"]
+              and "WARNING: local data dir(s) detected" in retire_step["summary"],
+              "Missing database backup warning in uninstall_intel_homebrew step")
+        session = QuarantineSession(root=ROOT / "data-dir-check", dry_run=True)
+        links, dirs = session._intel_paths(INTEL_BREW_DIRS, INTEL_BREW_SYMLINK_PARENTS)
+        check(all(mysql_dir != p and mysql_dir not in p.parents for p in links + dirs),
+              "/usr/local/var/mysql was unexpectedly included in Intel Homebrew quarantine paths!")
+    finally:
+        if mysql_dir.exists():
+            shutil.rmtree(mysql_dir)
+
+
 def suite():
     mode = os.environ["LAB_MODE"]
     command("sw_vers")
@@ -540,6 +668,12 @@ def suite():
         checkpoint("shell conflict preservation & purge refusal","PASS")
         brew_services_check()
         checkpoint("Intel brew services JSON compatibility","PASS")
+        vagrant_full_lifecycle()
+        checkpoint("root-owned /opt/vagrant quarantine, rollback & --sudo-vagrant purge","PASS")
+        active_git_quarantine_purge((second, first))
+        checkpoint("rollback delete on restored brew & active 0444 git-pack quarantines","PASS")
+        local_data_dir_protection()
+        checkpoint("/usr/local/var/mysql backup warning & quarantine exclusion","PASS")
 
 
 def main():

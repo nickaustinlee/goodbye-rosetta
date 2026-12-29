@@ -849,8 +849,8 @@ def purge_quarantine_session(session_dir: Path, dry_run: bool = False, *,
             if dry_run:
                 return True, (f"[DRY RUN] {'Resume' if started else 'Start'} deletion of {len(entries)} "
                               f"entries ({len(elevated)} privileged): {session_dir}")
-            if elevated:
-                subprocess.run(["/usr/bin/sudo", "-v"], check=True)
+            if elevated and ensure_sudo() != 0:
+                raise PermissionError("Could not acquire sudo for protected Vagrant deletion.")
             if not started:
                 data.update(state="purging", purge_entries=entries)
                 _save(session_dir, data)
