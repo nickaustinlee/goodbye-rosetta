@@ -348,7 +348,7 @@ class ApplyExecutor:
             raise RuntimeError("Intel Homebrew missing or unexpected prefix.")
         self.backup_dir.mkdir(mode=0o700)
         brewfile = self.backup_dir / "Brewfile.intel"
-        self._command([str(INTEL_BREW), "bundle", "dump", "--describe", f"--file={brewfile}"])
+        self._command([str(INTEL_BREW), "bundle", "dump", f"--file={brewfile}"])
         if not brewfile.is_file() or brewfile.is_symlink() or not brewfile.read_bytes().strip():
             raise RuntimeError("No usable Brewfile was produced.")
         details = step["details"]

@@ -66,6 +66,7 @@ class ExecutorTests(unittest.TestCase):
         if cmd[1] == "--prefix":
             return 0, str(Path(cmd[0]).parent.parent), ""
         if cmd[1] == "bundle":
+            self.assertNotIn("--describe", cmd)
             dest = Path(cmd[-1].split("=", 1)[1])
             self.assertEqual(dest.parent, self.app.backup_dir)
             if self.dump:
