@@ -4,7 +4,7 @@
 [![Python 3.9+ Zero Dependencies](https://img.shields.io/badge/python-3.9%2B%20(zero%20dependencies)-3776AB?logo=python&logoColor=white)](#quick-start)
 [![Live Tested on AWS M1 Mac](https://img.shields.io/badge/live%20tested-AWS%20M1%20Mac%20mini%20(16%2F16%20PASS)-brightgreen)](TESTING.md)
 [![Unit Tests](https://img.shields.io/badge/unit%20tests-91%20core%20%2B%2016%20lab%20PASS-brightgreen)](TESTING.md)
-[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 
 **The developer-friendly migration buddy for Apple's upcoming Rosetta 2 deprecation — turning an error-prone, hours-long developer migration on Mac into a few safe, reversible CLI commands.**
 
@@ -229,4 +229,4 @@ mac-migration-buddy/
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+Apache License 2.0 — see [LICENSE](LICENSE).
