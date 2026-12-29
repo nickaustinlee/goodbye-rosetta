@@ -2,17 +2,17 @@
 
 [![macOS Apple Silicon](https://img.shields.io/badge/macOS-Apple%20Silicon%20(arm64)-000000?logo=apple&logoColor=white)](#requirements)
 [![Python 3.9+ Zero Dependencies](https://img.shields.io/badge/python-3.9%2B%20(zero%20dependencies)-3776AB?logo=python&logoColor=white)](#quick-start)
-[![Live Tested on AWS M1 Mac](https://img.shields.io/badge/live%20tested-AWS%20M1%20Mac%20mini%20(16%2F16%20PASS)-brightgreen)](TESTING.md)
-[![Unit Tests](https://img.shields.io/badge/unit%20tests-93%20core%20%2B%2016%20lab%20PASS-brightgreen)](TESTING.md)
+[![Live Tested on AWS M1 Mac](https://img.shields.io/badge/live%20tested-AWS%20M1%20Mac%20mini%20(17%2F17%20PASS)-brightgreen)](TESTING.md)
+[![Unit Tests](https://img.shields.io/badge/unit%20tests-99%20core%20%2B%2016%20lab%20PASS-brightgreen)](TESTING.md)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 
 **The developer-friendly migration buddy for Apple's upcoming Rosetta 2 deprecation — turning an error-prone, hours-long developer migration on Mac into a few safe, reversible CLI commands.**
 
 Apple is phasing out general-purpose **Rosetta 2** support in **macOS 28** (with macOS 27 as the final full grace period). While Apple's built-in *Intel-based Apps* list only surfaces basic GUI `.app` bundles, developers usually have a much deeper Intel footprint hiding underneath — **Intel Homebrew (`/usr/local`)**, shell `PATH` overrides, `node`/`python`/Vagrant/Conda/`pyenv` toolchains, Universal apps inheriting Rosetta from an Intel parent process, `LaunchAgents`, and legacy plugins.
 
-`migration-buddy` gives you a Terraform-style **`plan` → `apply` → `rollback` → `verify`** workflow with **zero third-party dependencies** (runs on Apple's built-in `/usr/bin/python3`) and **rollback quarantine enabled by default**.
+`migration-buddy` gives you a Terraform-style **`plan` → `apply` → `cleanup` → `rollback` → `verify`** workflow with **zero third-party dependencies** (runs on Apple's built-in `/usr/bin/python3`) and **rollback quarantine enabled by default**.
 
-> **Tested on real Apple Silicon hardware:** In addition to **93 isolated unit/fault-injection tests** and **16 offline lab tests**, `migration-buddy` passed a **16-stage live hardware integration suite on a cloud-hosted Apple M1 Mac mini (AWS EC2 `mac2.metal`, macOS 26.7.4)** — verifying real `root:wheel` `/usr/local` Intel Homebrew migration, byte-identical SHA-256 rollback, live kernel Rosetta process tracking, root-owned `/opt/vagrant` recovery, and local database protection.
+> **Tested on real Apple Silicon hardware:** In addition to **99 isolated unit/fault-injection tests** and **16 offline lab tests**, `migration-buddy` passed a **17-stage live hardware integration suite on a cloud-hosted Apple M1 Mac mini (AWS EC2 `mac2.metal`, macOS 26.7.4)** — verifying real `root:wheel` `/usr/local` Intel Homebrew migration, byte-identical SHA-256 rollback, guided zero-sudo leftover cleanup, live kernel Rosetta process tracking, root-owned `/opt/vagrant` recovery, and local database protection.
 > See **[TESTING.md](TESTING.md)** for full test methods, live results, and the real-world bugs caught during cloud testing.
 
 ---
@@ -77,10 +77,14 @@ file "$(which node)" "$(which python3)"
 #    -> Answer y to quarantine /usr/local (fully reversible via `rollback`).
 ./migration-buddy apply
 
-# 6. Restart IDEs/apps, then verify what was resolved against your baseline
+# 6. Optional: sweep up remaining user-owned Intel leftovers (old Conda/pyenv, Intel apps/helpers)
+./migration-buddy cleanup --dry-run
+./migration-buddy cleanup
+
+# 7. Restart IDEs/apps, then verify what was resolved against your baseline
 ./migration-buddy verify --baseline ~/mb-before.json
 
-# 7. Days or weeks later, reclaim disk space once you no longer need rollback
+# 8. Days or weeks later, reclaim disk space once you no longer need rollback
 ./migration-buddy rollback list
 ./migration-buddy rollback delete --dry-run
 ./migration-buddy rollback delete
@@ -128,6 +132,18 @@ Saves a SHA-256-verified backup to `~/migration-buddy-backup-<session>/`, gates 
 ./migration-buddy apply --no-rollback                        # Permanent mode (USE AT YOUR OWN RISK; also -no-rollback)
 ```
 
+### `cleanup` — Guided zero-sudo leftover cleanup
+Works anytime (before or after `apply`, even without Intel Homebrew). Shows disk size, modified/last-used date, and exact path for every remaining Intel leftover across three buckets:
+1. **User-owned leftovers** (unused Intel `.app` bundles, `~/Library/Application Support` helpers, user-owned runtimes like `~/anaconda2` or `~/.pyenv/versions/...`) — individually confirmed (`[y/N]`, default **No**), verified for drift, and moved into the same v2 SHA-256 rollback quarantine with **zero `sudo`**.
+2. **Shared / admin-owned leftovers** (`/Users/Shared/...`, `/opt/...`) — never removed with `sudo`; optionally revealed in Finder (`open -R`) so you can safely drag to Trash yourself.
+3. **Vendor-managed & non-blocking items** (Adobe/Microsoft helpers, Parallels helpers, Steam legacy games, Apple kexts) — explicitly skipped so you don't accidentally break working software.
+
+```bash
+./migration-buddy cleanup --dry-run                          # Preview all leftovers, sizes, warnings & Finder reveals
+./migration-buddy cleanup                                    # Interactive walkthrough (quarantine ON, zero sudo)
+./migration-buddy cleanup --fast                             # Skip disk-wide system_profiler scan
+```
+
 ### `rollback` — Verify, restore, or delete quarantines
 Uses v2 checksummed manifests (`~/.migration-buddy/quarantine/`), refuses to overwrite post-migration shell edits or new files, and verifies SHA-256 hashes before and after restore.
 
@@ -157,8 +173,8 @@ Compares Intel blockers against your baseline while flagging any scanner coverag
 
 We didn't want to trust mocked unit tests with people's `/usr/local` or shell configs, so we built a disposable AWS EC2 Mac testing harness and tested the full lifecycle on a real **Apple M1 Mac mini (`mac2.metal`, macOS 26.7.4)**:
 
-- **93 / 93** local unit & fault-injection tests passing (also automated on `macos-latest` via GitHub Actions)
-- **16 / 16** live hardware integration stages passing on AWS EC2 Apple M1 Mac mini (`117s`)
+- **99 / 99** local unit & fault-injection tests passing (also automated on `macos-latest` via GitHub Actions)
+- **17 / 17** live hardware integration stages passing on AWS EC2 Apple M1 Mac mini
 - **3 real-world production bugs** caught and fixed on live hardware before release (root-owned `/usr/local` quarantine/rollback, Homebrew 5.x disabling `brew bundle dump --describe`, and `NOPASSWD` sudo preflight)
 
 Read the full breakdown, stage-by-stage results, safety boundaries, and reproduction steps in **[TESTING.md](TESTING.md)** (and see **[CHANGELOG.md](CHANGELOG.md)** & **[FINDINGS.md](FINDINGS.md)** for full history).
@@ -216,8 +232,8 @@ Run `./migration-buddy rollback list` and restore sessions **newest first** (fir
 mac-migration-buddy/
 ├── migration-buddy              # Zero-install launcher (Apple /usr/bin/python3)
 ├── src/mac_migration_buddy/     # Zero-dependency Python package (Mach-O, audit, plan, apply, rollback)
-├── tests/                       # 93 isolated unit & fault-injection tests
-├── integration-tests/           # 16-stage live macOS battery (disposable EC2 Mac guest)
+├── tests/                       # 99 isolated unit & fault-injection tests
+├── integration-tests/           # 17-stage live macOS battery (disposable EC2 Mac guest)
 ├── infrastructure/aws-mac/      # Optional CDK watchdog & disposable AWS EC2 Mac harness
 ├── TESTING.md                   # Test methodology, live M1 Mac mini results & safety limits
 ├── CHANGELOG.md                 # Bugfixes & live hardware findings

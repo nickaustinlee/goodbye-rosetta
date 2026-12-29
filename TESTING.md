@@ -2,7 +2,7 @@
 
 Moving `/usr/local` Homebrew, editing shell startup files, and touching root-owned directories on a developer's primary Mac is high-stakes work. Mocked unit tests alone are not enough — macOS permissions, SIP-protected parent directories, Darwin kernel APIs, and live Homebrew behavior regularly diverge from mocked temp directories.
 
-To earn high confidence before running `migration-buddy apply` on any personal Mac, `mac-migration-buddy` is verified across **three testing layers**, culminating in a **16-stage end-to-end integration battery on a real Apple Silicon Mac mini (M1) rented in AWS EC2**.
+To earn high confidence before running `migration-buddy apply` on any personal Mac, `mac-migration-buddy` is verified across **three testing layers**, culminating in a **17-stage end-to-end integration battery on a real Apple Silicon Mac mini (M1) rented in AWS EC2**.
 
 ---
 
@@ -10,9 +10,9 @@ To earn high confidence before running `migration-buddy apply` on any personal M
 
 | Test Layer | Environment | Scope | Result |
 | :--- | :--- | :--- | :--- |
-| **1. Core Unit & Fault-Injection Suite** | Local macOS + GitHub Actions (`macos-latest`) | 93 tests across `tests/` (Mach-O, planner, executor, recovery, reporting) | **93 / 93 PASS** (<1s) |
+| **1. Core Unit & Fault-Injection Suite** | Local macOS + GitHub Actions (`macos-latest`) | 99 tests across `tests/` (Mach-O, planner, executor, cleanup, recovery, reporting) | **99 / 99 PASS** (<1s) |
 | **2. Lab Safety & Watchdog Suite** | Offline local + CDK synthesis | 16 tests + CloudFormation template assertions (`infrastructure/aws-mac/`) | **16 / 16 PASS** (<1s) |
-| **3. Live Apple Silicon Hardware Battery** | Disposable **AWS EC2 Mac mini (`mac2.metal`, Apple M1, macOS 26.7.4 / Build `25G429`)** | 16 end-to-end stages exercising real Rosetta 2, Intel & ARM64 Homebrew, `sudo`, rollback, `P_TRANSLATED`, Vagrant, Git packfiles & DB warnings | **16 / 16 PASS** (117s) |
+| **3. Live Apple Silicon Hardware Battery** | Disposable **AWS EC2 Mac mini (`mac2.metal`, Apple M1, macOS 26.7.4 / Build `25G429`)** | 17 end-to-end stages exercising real Rosetta 2, Intel & ARM64 Homebrew, `sudo`, rollback, `P_TRANSLATED`, Vagrant, Git packfiles, DB warnings & guided `cleanup` | **17 / 17 PASS** |
 
 ---
 
@@ -29,7 +29,7 @@ Running on an actual cloud-hosted M1 Mac mini immediately proved its value — i
 
 ---
 
-## Layer 1: Core Unit & Fault-Injection Suite (93 Tests)
+## Layer 1: Core Unit & Fault-Injection Suite (99 Tests)
 
 Run locally anytime in under a second (uses isolated temporary directories and never touches your Mac):
 
@@ -44,15 +44,16 @@ Run locally anytime in under a second (uses isolated temporary directories and n
 | [`tests/test_quarantine.py`](tests/test_quarantine.py) | Default rollback preservation, `-no-rollback` / `--no-rollback` opt-out, non-Homebrew preservation in `/usr/local`, symlink round-trip restore, and `rollback delete` safety guards |
 | [`tests/test_executor.py`](tests/test_executor.py) | Prerequisite gating (failed backups, failed/declined ARM install, failed/missing packages, active services refusing to stop, altered backups/shells mid-run), dry-run invariance, qualified tap retries, `--skip-formula` / `--skip-cask`, verified `/opt/homebrew/opt/...` PATH rewrites, hardware/Rosetta preflight, and stale Vagrant protection |
 | [`tests/test_recovery.py`](tests/test_recovery.py) | Atomic v2 checksummed manifests, interruption recovery before/after each move, post-move tampering detection, corrupt-tree detection before restore, shell & path conflict preservation, lock contention (`flock`), interrupted purge resume, root-owned `/usr/local` scoped-sudo quarantine/rollback, and `--sudo-vagrant` child-only deletion |
+| [`tests/test_cleanup.py`](tests/test_cleanup.py) | Guided `cleanup` classification, nested archive deduplication, vendor protection (Adobe/Parallels/Steam/kexts), `--dry-run` invariance, zero-sudo quarantine → `rollback` → `rollback delete`, Finder-reveal routing for root-owned items, drift refusal, and forbidden-root/symlink guards |
 | [`tests/test_reporting.py`](tests/test_reporting.py) | Coverage-aware `verify` (`unknown` vs. `resolved`), narrow per-path permission warnings, vanished PIDs, renamed Homebrew aliases & orphaned untapped Cellar dirs, dynamic future DB dir discovery (`mysql@8.4`, `mariadb`, `postgresql@18+`), grouped archive views, and bundled-Python Bash launcher syntax/round-trip |
 
 ---
 
-## Layer 2: Live Hardware Battery on AWS EC2 Mac mini (16 / 16 PASS)
+## Layer 2: Live Hardware Battery on AWS EC2 Mac mini (17 / 17 PASS)
 
 To test real macOS behaviors without risking a personal machine, we run [`integration-tests/run.py`](integration-tests/run.py) on a disposable **Apple M1 Mac mini (`mac2.metal`)** in AWS EC2 running **macOS 26.7.4 (Build `25G429`)** via SSM, with an independent AWS CDK watchdog stack ([`infrastructure/aws-mac/README.md`](infrastructure/aws-mac/README.md)) that collects SHA-256-verified logs to S3 and automatically terminates and releases the Dedicated Host.
 
-### Stage-by-Stage Live Hardware Results (16 / 16 PASS — 117s)
+### Stage-by-Stage Live Hardware Results (17 / 17 PASS)
 
 | # | Stage | What Is Tested Live on macOS 26.7.4 (Apple M1) | Outcome | Elapsed |
 |---:|---|---|---|---:|
@@ -72,6 +73,7 @@ To test real macOS behaviors without risking a personal machine, we run [`integr
 | 14 | **Root-owned `/opt/vagrant` lifecycle** | Creates root-owned `root:wheel` `/opt/vagrant/bin/vagrant` (`x86_64`) + `/usr/local/bin/vagrant` symlink → quarantines → `rollback verify` → restores byte-identically → re-quarantines → confirms `rollback delete` refuses without `--sudo-vagrant` and succeeds cleanly with `--sudo-vagrant` | **PASS** | 100s |
 | 15 | **Active `0444` Git-pack & session purge** | Permanently deletes restored Homebrew sessions AND an active quarantine containing a packed Git repo (`git gc --aggressive`, read-only `0444` packfiles) with zero `sudo` | **PASS** | 106s |
 | 16 | **Local DB backup warning & exclusion** | Creates `/usr/local/var/mysql` and `/usr/local/var/postgresql@18`; confirms both trigger backup warnings in `plan`/`apply` and are excluded from Intel Homebrew quarantine paths | **PASS** | 112s |
+| 17 | **Guided zero-sudo `cleanup` lifecycle** | Creates user-owned `~/anaconda2` (with nested `Assistant.app`) + root-owned `/opt/anaconda3`; verifies `cleanup --dry-run` invariance, deduplication, zero-sudo quarantine of selected user items, Finder-reveal-only routing for root-owned items, byte-identical `rollback`, and `rollback delete` | **PASS** | 118s |
 
 ---
 

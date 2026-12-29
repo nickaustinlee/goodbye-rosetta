@@ -611,6 +611,62 @@ def local_data_dir_protection():
                 shutil.rmtree(db_dir)
 
 
+def cleanup_full_lifecycle():
+    """Exercise `migration-buddy cleanup` (dry-run, zero-sudo quarantine, Finder-reveal routing, rollback & delete)."""
+    from mac_migration_buddy.quarantine import fingerprint
+
+    fake_conda = Path.home() / "anaconda2"
+    fake_root_conda = Path("/opt/anaconda3")
+    qroot = ROOT / "cleanup-quarantine"
+    check(not os.path.lexists(fake_conda) and not os.path.lexists(fake_root_conda),
+          "Unexpected pre-existing conda dirs on lab guest")
+    try:
+        # 1. User-owned Intel runtime (with nested app stub that must deduplicate)
+        compile_bin("int main(void){return 0;}\n", fake_conda / "bin/python", "x86_64")
+        compile_bin("int main(void){return 0;}\n",
+                    fake_conda / "bin/Assistant.app/Contents/MacOS/Assistant", "x86_64")
+        (fake_conda / "bin/Assistant.app/Contents/Info.plist").write_bytes(plistlib.dumps(dict(
+            CFBundleExecutable="Assistant", CFBundleName="Assistant", CFBundleIdentifier="test.lab.assistant")))
+        conda_hash = fingerprint(fake_conda)
+
+        # 2. Root-owned /opt/anaconda3 (must route to Finder-reveal only, NEVER quarantined with sudo)
+        tmp_py = ROOT / "root_conda_python_x86_64"
+        compile_bin("int main(void){return 0;}\n", tmp_py, "x86_64")
+        command("/usr/bin/sudo", "-n", "/bin/mkdir", "-p", fake_root_conda / "bin")
+        command("/usr/bin/sudo", "-n", "/bin/cp", tmp_py, fake_root_conda / "bin/python")
+        command("/usr/bin/sudo", "-n", "/usr/sbin/chown", "-R", "root:wheel", fake_root_conda)
+
+        # Dry-run must exit 0 and leave everything untouched
+        command(*CLI, "cleanup", "--fast", "--dry-run", "--no-color", "--quarantine-dir", qroot)
+        check(fake_conda.exists() and fake_root_conda.exists() and not qroot.exists(),
+              "cleanup --dry-run modified disk or created quarantine dir")
+
+        # Interactive cleanup: start=y, select ~/anaconda2=y, select MigrationBuddyFixture=n,
+        # confirm batch=y, reveal /opt/anaconda3 in Finder=n
+        command(*CLI, "cleanup", "--fast", "--no-color", "--quarantine-dir", qroot,
+                input_text="y\ny\nn\ny\nn\n")
+        check(not fake_conda.exists(), "~/anaconda2 was not quarantined by cleanup")
+        check(fake_root_conda.exists(), "Root-owned /opt/anaconda3 should NEVER be quarantined by cleanup")
+        check((Path.home() / "Applications/MigrationBuddyFixture.app").exists(),
+              "Declined MigrationBuddyFixture.app was unexpectedly removed")
+
+        sessions = sorted(p.name for p in qroot.iterdir() if p.is_dir())
+        check(len(sessions) == 1, f"Expected 1 cleanup quarantine session, got {sessions}")
+        scope = ["--quarantine-dir", str(qroot), "--session", sessions[0]]
+        command(*CLI, "rollback", "verify", *scope)
+        command(*CLI, "rollback", *scope, input_text="y\n")
+        check(fake_conda.exists() and fingerprint(fake_conda) == conda_hash,
+              "Restored ~/anaconda2 hash mismatch")
+        command(*CLI, "rollback", "verify", *scope)
+        command(*CLI, "rollback", "delete", *scope, input_text="y\n")
+        check(not (qroot / sessions[0]).exists(), "Failed to delete cleanup quarantine session")
+    finally:
+        if fake_conda.exists():
+            shutil.rmtree(fake_conda)
+        if os.path.lexists(fake_root_conda):
+            command("/usr/bin/sudo", "-n", "/bin/rm", "-rf", fake_root_conda)
+
+
 def suite():
     mode = os.environ["LAB_MODE"]
     command("sw_vers")
@@ -681,6 +737,8 @@ def suite():
         checkpoint("rollback delete on restored brew & active 0444 git-pack quarantines","PASS")
         local_data_dir_protection()
         checkpoint("/usr/local/var/mysql backup warning & quarantine exclusion","PASS")
+        cleanup_full_lifecycle()
+        checkpoint("guided cleanup --dry-run, zero-sudo quarantine, rollback & delete","PASS")
 
 
 def main():

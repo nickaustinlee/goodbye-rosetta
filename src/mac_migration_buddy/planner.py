@@ -545,7 +545,7 @@ def generate_bash_script(report: Dict[str, Any], plan: Dict[str, Any]) -> str:
         shlex.join(args) + ' "$@" 3<<\'MIGRATION_BUDDY_SOURCE_END\'',
     ]
     for module in ("__init__", "utils", "macho", "audit", "report", "quarantine",
-                   "executor", "planner", "cli"):
+                   "executor", "planner", "cleanup", "cli"):
         source = Path(__file__).with_name(module + ".py").read_text(encoding="utf-8")
         if "MIGRATION_BUDDY_SOURCE_END" in source.splitlines():
             raise ValueError("Unexpected bundle delimiter")

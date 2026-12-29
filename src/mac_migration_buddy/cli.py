@@ -12,6 +12,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from . import __version__
 from .audit import diff_reports, run_full_audit, incomplete_scans
+from .cleanup import CleanupExecutor, build_cleanup_plan, render_cleanup_plan
 from .executor import ApplyExecutor
 from .planner import build_migration_plan, generate_bash_script
 from .quarantine import (
@@ -296,6 +297,34 @@ def cmd_rollback(args: argparse.Namespace) -> int:
     return rc
 
 
+def cmd_cleanup(args: argparse.Namespace) -> int:
+    report = run_full_audit(include_system_profiler=not args.fast)
+    qroot = Path(args.quarantine_dir).expanduser()
+    plan = build_cleanup_plan(report, quarantine_root=qroot)
+    use_color = (not args.no_color) and sys.stdout.isatty()
+    print(render_cleanup_plan(plan, use_color=use_color))
+    if not plan["quarantinable"] and not plan["finder_reveal"]:
+        print("No removable Intel leftovers found.")
+        return 0
+    if not args.dry_run:
+        try:
+            reply = input(
+                f"Walk through these cleanup items interactively "
+                f"(rollback quarantine in {qroot}; every item defaults to No)? [y/N]: "
+            ).strip().lower()
+        except EOFError:
+            reply = ""
+        if reply not in ("y", "yes"):
+            print("Aborted — no changes were made to your Mac.")
+            return 0
+    executor = CleanupExecutor(
+        dry_run=args.dry_run,
+        quarantine_root=qroot,
+        use_color=use_color,
+    )
+    return executor.execute(plan)
+
+
 def cmd_verify(args: argparse.Namespace) -> int:
     current = run_full_audit(include_system_profiler=not args.fast)
     use_color = (not args.no_color) and sys.stdout.isatty()
@@ -416,6 +445,22 @@ def build_parser() -> argparse.ArgumentParser:
         help=f"Quarantine root directory (default: {DEFAULT_QUARANTINE_ROOT}).",
     )
     p_rb.set_defaults(func=cmd_rollback)
+
+    # cleanup
+    p_clean = sub.add_parser(
+        "cleanup",
+        help="Interactively quarantine remaining user-owned Intel leftovers (zero sudo) and reveal admin/shared items in Finder.",
+    )
+    p_clean.add_argument("--dry-run", "-n", action="store_true", help="Preview eligible leftovers, sizes, and actions without modifying disk.")
+    p_clean.add_argument(
+        "--quarantine-dir",
+        default=str(DEFAULT_QUARANTINE_ROOT),
+        metavar="DIR",
+        help=f"Quarantine root directory for rollback preservation (default: {DEFAULT_QUARANTINE_ROOT}).",
+    )
+    p_clean.add_argument("--fast", action="store_true", help="Skip slower system_profiler disk-wide scan.")
+    p_clean.add_argument("--no-color", action="store_true", help="Disable ANSI color output.")
+    p_clean.set_defaults(func=cmd_cleanup)
 
     # verify
     p_verify = sub.add_parser(

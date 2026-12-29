@@ -132,7 +132,7 @@ class ReportingTests(unittest.TestCase):
                     self.assertEqual(content, Path(planner.__file__).with_name(name).read_text())
                     compile(content, name, "exec")
                     count += 1
-            self.assertEqual(count, 9)
+            self.assertEqual(count, 10)
 
     def test_nested_permission_warning_limits_comparison_to_affected_paths(self):
         bundle = self.home / "blocked" / "Old.app"
