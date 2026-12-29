@@ -329,16 +329,50 @@ def render_verify_diff(diff: Dict[str, Any], use_color: bool = True, verbose: bo
     """Render before/after comparison for `migration-buddy verify --baseline`."""
     c = Colors(use_color)
     brew_counts = diff.get("homebrew_resolved_counts")
-    brew_note = ""
-    if brew_counts and (brew_counts.get("formulae") or brew_counts.get("casks")):
-        brew_note = f" (including {brew_counts['formulae']} Homebrew formulae, {brew_counts['casks']} cask(s))"
+    resolved_parts: List[str] = []
+    for cat, buckets in diff["categories"].items():
+        n = len(buckets["resolved"])
+        if not n:
+            continue
+        if cat == "Intel Homebrew" and brew_counts and (brew_counts.get("formulae") or brew_counts.get("casks")):
+            resolved_parts.append(
+                f"Intel Homebrew ({brew_counts['formulae']} formulae, {brew_counts['casks']} cask(s))"
+            )
+        elif cat == "Intel Homebrew":
+            resolved_parts.append("Intel Homebrew")
+        else:
+            resolved_parts.append(f"{cat} ({n})")
+
+    running_rem = len(diff["categories"].get("Running Rosetta Processes", {}).get("remaining", []))
+    archive_raw = diff["categories"].get("Archived or Runtime Apps", {}).get("remaining", [])
+    archive_groups = len(_group_archive_paths(archive_raw)) if archive_raw else 0
+    other_manual = sum(
+        len(buckets["remaining"])
+        for cat, buckets in diff["categories"].items()
+        if cat not in ("Running Rosetta Processes", "Archived or Runtime Apps")
+    )
+    manual_total = other_manual + archive_groups
+    rem_parts: List[str] = []
+    if running_rem:
+        rem_parts.append(f"{running_rem} running Rosetta process(es)")
+    if manual_total:
+        archive_detail = (
+            f" (incl. {archive_groups} archived folder{'s' if archive_groups != 1 else ''} "
+            f"with {len(archive_raw)} bundles)"
+            if archive_groups and len(archive_raw) > archive_groups
+            else ""
+        )
+        rem_parts.append(f"{manual_total} manual item(s){archive_detail}")
+
+    resolved_summary = ", ".join(resolved_parts) if resolved_parts else "none yet"
+    remaining_summary = ", ".join(rem_parts) if rem_parts else "none"
     lines = [
         f"{c.BOLD}Mac Migration Buddy — Before vs. After Verification{c.RESET}",
         f"  Baseline Lift : {diff['baseline_level']} (score: {diff['baseline_score']})",
         f"  Current Lift  : {diff['current_level']} (score: {diff['current_score']})",
-        f"  Progress      : {c.GREEN}{diff['total_resolved']} resolved{c.RESET}{brew_note}, "
-        f"{c.YELLOW}{diff['total_remaining']} remaining{c.RESET}"
-        + (f", {c.RED}{diff['total_new']} new{c.RESET}" if diff["total_new"] else ""),
+        f"  Resolved      : {c.GREEN}{resolved_summary}{c.RESET}",
+        f"  Remaining     : {c.YELLOW}{remaining_summary}{c.RESET}"
+        + (f"  |  {c.RED}{diff['total_new']} new{c.RESET}" if diff["total_new"] else ""),
         "",
     ]
     lines.extend(_scan_notes(diff, verbose=verbose))
