@@ -484,13 +484,16 @@ class RecoveryTests(unittest.TestCase):
 
         sudo_calls = []
 
-        def fake_sudo(cmd, check=False):
-            self.assertTrue(check)
+        def fake_sudo(cmd, check=False, **kw):
             sudo_calls.append(cmd)
+            if cmd == ["/usr/bin/sudo", "-n", "/usr/bin/true"]:
+                return unittest.mock.Mock(returncode=1)
             if cmd == ["/usr/bin/sudo", "-v"]:
-                return
+                return unittest.mock.Mock(returncode=0)
+            self.assertTrue(check)
             self.assertEqual(cmd[:3], ["/usr/bin/sudo", "/bin/mv", "-n"])
             q.os.rename(cmd[3], cmd[4])
+            return unittest.mock.Mock(returncode=0)
 
         def fake_move(src, dest, sudo):
             if Path(src).parent == usr_local or Path(dest).parent == usr_local:

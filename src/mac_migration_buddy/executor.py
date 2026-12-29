@@ -19,7 +19,7 @@ from typing import Any, Dict, List, Optional
 
 from .quarantine import (
     DEFAULT_QUARANTINE_ROOT, SHELL_NAMES, VAGRANT_PATHS, QuarantineSession,
-    atomic_write, digest, fingerprint, new_session_id, shell_destination,
+    atomic_write, digest, ensure_sudo, fingerprint, new_session_id, shell_destination,
 )
 from .audit import intel_path_references
 from .utils import run_cmd, brew_packages, qualify_leaves, valid_package, file_version
@@ -619,8 +619,8 @@ class ApplyExecutor:
             if self._intel_inventory() != self.intel_inventory:
                 raise RuntimeError("Package inventory or taps changed since backup.")
             if needs_sudo:
-                self._info("Requesting sudo to move Homebrew directories out of root-owned /usr/local.")
-                if self._run_interactive(["/usr/bin/sudo", "-v"]):
+                self._info("Checking sudo access to move Homebrew directories out of root-owned /usr/local.")
+                if ensure_sudo(self._run_interactive):
                     raise RuntimeError("Could not acquire sudo before moving Intel Homebrew. Keeping Intel Homebrew.")
             self.services_touched = True
         if self._run_interactive([str(INTEL_BREW), "services", "stop", "--all"]):

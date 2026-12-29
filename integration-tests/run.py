@@ -154,9 +154,18 @@ def fixture():
     rc = Path.home()/".zshrc"
     check(not rc.is_symlink(), "Unexpected shell alias")
     line = 'export PATH="/usr/local/opt/jq/bin:$PATH"'
-    if not rc.exists() or line not in rc.read_text():
+    rewritten = 'export PATH="/opt/homebrew/opt/jq/bin:$PATH"'
+    text = rc.read_text() if rc.exists() else ""
+    if rewritten in text and line not in text:
+        rc.write_text(text.replace(rewritten, line))
+    elif line not in text:
         with rc.open("a") as f:
             f.write("\n"+line+"\n")
+    zprofile = Path.home()/".zprofile"
+    if zprofile.is_file() and not zprofile.is_symlink() and zprofile.read_text() == (
+        '\n# Apple Silicon Homebrew\neval "$(/opt/homebrew/bin/brew shellenv)"\n'
+    ):
+        zprofile.unlink()
     # Unrelated paths in the same prefix must survive quarantine.
     sentinel = INTEL/"var/mb-lab-record"
     sentinel.parent.mkdir(exist_ok=True)

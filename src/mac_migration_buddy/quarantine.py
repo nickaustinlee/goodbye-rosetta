@@ -140,6 +140,22 @@ def _verify_move(move: dict, *, restored: bool, full: bool = True) -> None:
            and (not full or fingerprint(dest) == move["sha256"]), f"Could not verify move to {dest}")
 
 
+def ensure_sudo(interactive_runner=None) -> int:
+    """Return 0 if sudo already works without prompting, otherwise run `sudo -v`."""
+    probe = subprocess.run(
+        ["/usr/bin/sudo", "-n", "/usr/bin/true"],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    )
+    if probe.returncode == 0:
+        return 0
+    if interactive_runner is not None:
+        return interactive_runner(["/usr/bin/sudo", "-v"])
+    return subprocess.run(["/usr/bin/sudo", "-v"], check=False).returncode
+
+
 def _allowed_sudo_paths(kind: str) -> Tuple[str, ...]:
     if kind == "quarantined_path":
         return VAGRANT_PATHS
@@ -713,8 +729,8 @@ def restore_quarantine_session(manifest: Dict[str, Any], dry_run: bool = False,
                             for m in a.get("moves", []))
                     for a in manifest["actions"]
                 )
-                if needs_sudo:
-                    subprocess.run(["/usr/bin/sudo", "-v"], check=True)
+                if needs_sudo and ensure_sudo() != 0:
+                    raise RuntimeError("Could not acquire sudo before restoring protected directories.")
                 manifest["state"] = "restoring"
                 _save(folder, manifest)
                 errors, logs = _restore_pass(manifest, preview=False)
