@@ -26,6 +26,7 @@ FORBIDDEN_PATHS = {
     "/", "/Applications", "/Library", "/System", "/Users", "/Users/Shared",
     "/opt", "/usr", "/usr/local", "/var", "/private", "/tmp",
 }
+LARGE_HASH_NOTICE_BYTES = 256 * 1024 * 1024  # Show stderr progress before hashing trees >= 256 MiB
 
 
 def _archive_root(path: Path) -> Path:
@@ -172,6 +173,8 @@ def build_cleanup_plan(
         if not raw_path:
             return
         path = Path(raw_path).absolute()
+        if not os.path.lexists(path):
+            return
         try:
             canon = _canonical(path)
         except (OSError, RuntimeError):
@@ -182,8 +185,6 @@ def build_cleanup_plan(
                 "category": category, "name": name, "path": str(path),
                 "reason": "Path has a symlinked or unresolved ancestor.",
             })
-            return
-        if not (path.exists() or path.is_symlink()):
             return
         key = str(canon)
         if key in seen or _already_covered(canon):
@@ -204,6 +205,12 @@ def build_cleanup_plan(
         ver = sha256 = None
         if can_quarantine:
             try:
+                if size_bytes >= LARGE_HASH_NOTICE_BYTES:
+                    print(
+                        f"  Hashing {canon} ({format_bytes(size_bytes)}) for verification...",
+                        file=sys.stderr,
+                        flush=True,
+                    )
                 ver = file_version(canon)
                 sha256 = fingerprint(canon)
             except (OSError, ValueError, RuntimeError) as exc:

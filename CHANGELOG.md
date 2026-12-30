@@ -4,8 +4,8 @@ All notable changes and bugfixes for **Goodbye Rosetta** (`goodbye-rosetta`, Sil
 
 ## [Unreleased]
 
-- Guided cleanup now checks SHA-256 hashes for the whole selection before opening a rollback session. Changes inside app bundles and runtime directories invalidate the review.
-- Cleanup protects paths reached through symlinked parents and reports failed Finder requests separately from successful reveals.
+- Guided cleanup now checks SHA-256 hashes for the whole selection before opening a rollback session (printing a `stderr` progress notice before hashing trees ≥256 MiB). Changes inside app bundles and runtime directories invalidate the review.
+- Cleanup protects existing paths reached through symlinked parents (ignoring missing paths) and reports failed Finder requests separately from successful reveals.
 - The EC2 Mac lab can run a focused `test cleanup --refresh` drill using a freshly compiled Intel app.
 
 ## [0.1.0] - 2026-12-29

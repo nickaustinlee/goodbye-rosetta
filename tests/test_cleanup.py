@@ -246,6 +246,21 @@ class CleanupTests(unittest.TestCase):
         self.assertEqual([i["path"] for i in plan["protected"]], [str(linked)])
         self.assertIn("symlink", plan["protected"][0]["reason"])
 
+    def test_missing_path_under_symlinked_parent_ignored_and_large_hash_notice(self):
+        alias = self.home / "alias"
+        alias.symlink_to(self.dev_app.parent, target_is_directory=True)
+        missing = alias / "DoesNotExist.app"
+        report = {"applications": {"primary_apps": [
+            {"name": "Missing", "path": str(missing), "status": "intel_only"},
+            {"name": "Tool", "path": str(self.dev_app), "status": "intel_only"},
+        ]}}
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), patch.object(cl, "LARGE_HASH_NOTICE_BYTES", 1):
+            plan = cl.build_cleanup_plan(report, quarantine_root=self.qroot)
+        self.assertEqual([i["path"] for i in plan["quarantinable"]], [str(self.dev_app)])
+        self.assertEqual(plan["protected"], [])
+        self.assertIn(f"Hashing {self.dev_app}", err.getvalue())
+
     def test_finder_failures_propagate_and_do_not_count_as_reveals(self):
         with patch.object(cl, "_inspect_tree_for_user_quarantine", return_value=(0, False, "manual")):
             plan = cl.build_cleanup_plan(self.report, quarantine_root=self.qroot)
