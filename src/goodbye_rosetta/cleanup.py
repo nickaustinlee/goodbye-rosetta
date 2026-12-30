@@ -16,6 +16,7 @@ from .quarantine import (
     DEFAULT_QUARANTINE_ROOT,
     QuarantineSession,
     _canonical,
+    fingerprint,
     format_bytes,
 )
 from .report import Colors
@@ -170,12 +171,19 @@ def build_cleanup_plan(
     ) -> None:
         if not raw_path:
             return
-        path = Path(raw_path)
-        if not (path.exists() or path.is_symlink()):
-            return
+        path = Path(raw_path).absolute()
         try:
             canon = _canonical(path)
-        except OSError:
+        except (OSError, RuntimeError):
+            canon = None
+        # Resolving the parent first would silently offer the real destination.
+        if canon != path:
+            protected.append({
+                "category": category, "name": name, "path": str(path),
+                "reason": "Path has a symlinked or unresolved ancestor.",
+            })
+            return
+        if not (path.exists() or path.is_symlink()):
             return
         key = str(canon)
         if key in seen or _already_covered(canon):
@@ -190,15 +198,16 @@ def build_cleanup_plan(
             return
 
         size_bytes, can_quarantine, why_not = _inspect_tree_for_user_quarantine(canon)
-        if can_quarantine and canon.resolve() != canon:
-            can_quarantine, why_not = False, "Path traverses a symlinked ancestor"
         if can_quarantine and not _same_volume(canon, qroot):
             can_quarantine, why_not = False, "On a different volume than quarantine directory"
 
-        try:
-            ver = file_version(canon) if can_quarantine else None
-        except OSError:
-            can_quarantine, why_not, ver = False, "Changed during inspection", None
+        ver = sha256 = None
+        if can_quarantine:
+            try:
+                ver = file_version(canon)
+                sha256 = fingerprint(canon)
+            except (OSError, ValueError, RuntimeError) as exc:
+                can_quarantine, why_not = False, f"Cannot verify contents ({exc})"
 
         entry = {
             "category": category,
@@ -211,6 +220,7 @@ def build_cleanup_plan(
             "reason": reason,
             "warning": warning,
             "file_version": ver,
+            "sha256": sha256,
         }
         if can_quarantine:
             quarantinable.append(entry)
@@ -472,27 +482,20 @@ class CleanupExecutor:
                 session = QuarantineSession(root=self.quarantine_root, dry_run=False)
                 self.quarantine = session
                 try:
-                    with session.applying():
-                        session.record_step("cleanup_manual_leftovers", "running")
-                        for it in selected:
-                            path = Path(it["path"])
-                            if not path.exists():
-                                print(f"  {self.c.CYAN}i{self.c.RESET}  Already absent: {path}")
-                                continue
-                            if (path.is_symlink() or path.resolve() != path
-                                    or path.lstat().st_uid != os.getuid()
-                                    or not os.access(path.parent, os.W_OK | os.X_OK)
-                                    or _is_forbidden_target(path, self.quarantine_root)):
-                                raise ValueError(f"Refusing unsafe cleanup target: {path}")
-                            if it.get("file_version") != file_version(path):
-                                raise RuntimeError(f"Target changed since inspection: {path}")
-                            print(f"  {self.c.CYAN}i{self.c.RESET}  Hashing and quarantining {path} ({it['size_human']})...")
-                            session.quarantine_path(path, requires_sudo=False, reason=f"{it['category']}: {it['name']}")
-                            quarantined += 1
-                        session.record_step(
-                            "cleanup_manual_leftovers",
-                            "awaiting_verification" if quarantined else "skipped",
-                        )
+                    reviewed = {}
+                    for it in selected:
+                        path = Path(it["path"])
+                        if (path.is_symlink() or path.resolve() != path
+                                or path.lstat().st_uid != os.getuid()
+                                or not os.access(path.parent, os.W_OK | os.X_OK)
+                                or _is_forbidden_target(path, self.quarantine_root)):
+                            raise ValueError(f"Refusing unsafe cleanup target: {path}")
+                        if it.get("file_version") != file_version(path) or not it.get("sha256"):
+                            raise RuntimeError(f"Target changed since inspection: {path}")
+                        reviewed[path] = it["sha256"]
+                    print(f"  {self.c.CYAN}i{self.c.RESET}  Checking {len(reviewed)} item(s) before quarantine...")
+                    session.quarantine_reviewed(reviewed)
+                    quarantined = len(reviewed)
                 except (OSError, ValueError, RuntimeError, KeyboardInterrupt) as exc:
                     print(f"  {self.c.RED}x{self.c.RESET}  Cleanup failed: {exc}", file=sys.stderr)
                     failed = True
@@ -521,11 +524,22 @@ class CleanupExecutor:
                 if self.dry_run:
                     print(f"  {self.c.DIM}[DRY RUN] Would offer: open -R {shlex.quote(it['path'])}{self.c.RESET}")
                 elif self._confirm(f"Reveal {it['path']} in Finder so you can inspect / drag to Trash?"):
-                    subprocess.run(["/usr/bin/open", "-R", it["path"]], check=False)
-                    revealed += 1
+                    try:
+                        result = subprocess.run(["/usr/bin/open", "-R", it["path"]], check=False)
+                    except OSError as exc:
+                        error = str(exc)
+                    else:
+                        if result.returncode == 0:
+                            revealed += 1
+                            continue
+                        error = f"open exited with status {result.returncode}"
+                    print(f"  Could not reveal {it['path']} in Finder: {error}", file=sys.stderr)
+                    failed = True
 
         if self.dry_run:
             print(f"\n  {self.c.CYAN}i{self.c.RESET}  Preview only. Run without --dry-run to interactively clean up selected items.")
-        elif not failed and (quarantined or revealed):
+        elif failed:
+            print(f"\n  Cleanup incomplete ({quarantined} verified in quarantine, {revealed} revealed in Finder).")
+        elif quarantined or revealed:
             print(f"\n  {self.c.GREEN}✓{self.c.RESET}  Cleanup complete ({quarantined} quarantined, {revealed} revealed in Finder).")
         return 1 if failed else 0

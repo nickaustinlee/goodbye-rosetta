@@ -611,6 +611,52 @@ def local_data_dir_protection():
                 shutil.rmtree(db_dir)
 
 
+def cleanup_review_drill():
+    """Exercise a real Intel bundle entirely inside this run's private work directory."""
+    from unittest.mock import patch
+    from goodbye_rosetta.audit import inspect_app_bundle
+    from goodbye_rosetta.cleanup import CleanupExecutor, build_cleanup_plan
+    from goodbye_rosetta.quarantine import fingerprint
+
+    app = ROOT / "apps/Review.app"
+    binary = app / "Contents/MacOS/Review"
+    compile_bin("int main(void){return 0;}\n", binary, "x86_64")
+    (app / "Contents/Info.plist").write_bytes(plistlib.dumps(dict(
+        CFBundleName="Review", CFBundleExecutable="Review", CFBundleIdentifier="test.lab.review")))
+    alias = ROOT / "alias"
+    alias.symlink_to(app.parent)
+    qroot = ROOT / "review-quarantine"
+
+    def plan():
+        apps = [inspect_app_bundle(path) for path in (alias / app.name, app)]
+        check(all(a["status"] == "intel_only" for a in apps), "Missed Intel fixture")
+        result = build_cleanup_plan({"applications": {"primary_apps": apps}}, qroot)
+        check([i["path"] for i in result["protected"]] == [str(alias / app.name)]
+              and [i["path"] for i in result["quarantinable"]] == [str(app)],
+              "Did not distinguish the alias from the real app")
+        return result
+
+    stale = plan()
+    compile_bin("int main(void){return 1;}\n", binary, "x86_64")
+    expected = fingerprint(app)
+    check(expected != stale["quarantinable"][0]["sha256"], "Fixture did not change")
+    with patch("builtins.input", side_effect=["y", "y"]):
+        check(CleanupExecutor(quarantine_root=qroot).execute(stale) == 1
+              and not qroot.exists() and fingerprint(app) == expected,
+              "Stale approval caused changes")
+
+    executor = CleanupExecutor(quarantine_root=qroot)
+    with patch("builtins.input", side_effect=["y", "y"]):
+        check(executor.execute(plan()) == 0 and not app.exists(), "Fresh approval failed")
+    scope = ["--quarantine-dir", qroot, "--session", executor.quarantine.session_id]
+    command(*CLI, "rollback", "verify", *scope)
+    command(*CLI, "rollback", *scope, input_text="y\n")
+    check(fingerprint(app) == expected, "Restored app hash mismatch")
+    command(*CLI, "rollback", "verify", *scope)
+    command(*CLI, "rollback", "delete", *scope, input_text="y\n")
+    check(not executor.quarantine.session_dir.exists(), "Session still present")
+
+
 def cleanup_full_lifecycle():
     """Exercise `goodbye-rosetta cleanup` (dry-run, zero-sudo quarantine, Finder-reveal routing, rollback & delete)."""
     from goodbye_rosetta.quarantine import fingerprint
@@ -676,9 +722,13 @@ def suite():
     command(*CLI,"plan","--json",OUT/"clean.json","--redact-home")
     if mode=="smoke":
         return
-    check(mode in ("migration","battery"),"Unknown suite: "+mode)
+    check(mode in ("cleanup","migration","battery"),"Unknown suite: "+mode)
     recovery_drill()
     checkpoint("Large tree, conflict refusal, retry and repeated restore","PASS")
+    if mode == "cleanup":
+        cleanup_review_drill()
+        checkpoint("Intel app alias, stale approval, quarantine, restore and purge", "PASS")
+        return
     fixture()
     command(*CLI,"plan","--json",OUT/"baseline.json","--redact-home")
     apps = json.loads((OUT/"baseline.json").read_text())["audit"]["applications"]["primary_apps"]

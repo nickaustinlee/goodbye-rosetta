@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import io
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -165,6 +166,7 @@ class CleanupTests(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()), \
                 patch("builtins.input", side_effect=lambda _: next(answers)), \
                 patch("goodbye_rosetta.cleanup.subprocess.run") as open_mock:
+            open_mock.return_value.returncode = 0
             exe = cl.CleanupExecutor(dry_run=False, quarantine_root=self.qroot, use_color=False)
             self.assertEqual(exe.execute(plan), 0)
 
@@ -202,6 +204,66 @@ class CleanupTests(unittest.TestCase):
             exe = cl.CleanupExecutor(dry_run=False, quarantine_root=self.qroot, use_color=False)
             self.assertEqual(exe.execute(plan), 1)
         self.assertTrue(self.helper.exists())
+
+    def test_nested_edit_at_confirmation_blocks_entire_batch(self):
+        plan = cl.build_cleanup_plan(self.report, quarantine_root=self.qroot)
+        binary = self.helper / "Contents/MacOS/WatchDog"
+        version = cl.file_version(self.helper)
+
+        def approve(prompt):
+            if "Move these" in prompt:
+                before = binary.stat()
+                binary.write_bytes(b"other-watchdog")
+                os.utime(binary, ns=(before.st_atime_ns, before.st_mtime_ns))
+                self.assertEqual(cl.file_version(self.helper), version)
+            return "y"
+
+        err = io.StringIO()
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err), \
+                patch("builtins.input", side_effect=approve):
+            exe = cl.CleanupExecutor(quarantine_root=self.qroot, use_color=False)
+            self.assertEqual(exe.execute(plan), 1)
+        self.assertIn("changed since inspection", err.getvalue())
+        self.assertTrue(self.conda.exists() and self.dev_app.exists())
+        self.assertEqual(binary.read_bytes(), b"other-watchdog")
+        self.assertFalse(self.qroot.exists())
+
+    def test_unverifiable_tree_is_manual_only(self):
+        with patch.object(cl, "fingerprint", side_effect=PermissionError("denied")):
+            plan = cl.build_cleanup_plan(self.report, quarantine_root=self.qroot)
+        self.assertFalse(plan["quarantinable"])
+        self.assertIn(str(self.helper), [i["path"] for i in plan["finder_reveal"]])
+
+    def test_symlinked_parent_does_not_offer_resolved_app(self):
+        alias = self.home / "alias"
+        alias.symlink_to(self.dev_app.parent, target_is_directory=True)
+        linked = alias / self.dev_app.name
+        report = {"applications": {"primary_apps": [
+            {"name": "Tool", "path": str(linked), "status": "intel_only"},
+        ]}}
+        plan = cl.build_cleanup_plan(report, quarantine_root=self.qroot)
+        self.assertFalse(plan["quarantinable"])
+        self.assertEqual([i["path"] for i in plan["protected"]], [str(linked)])
+        self.assertIn("symlink", plan["protected"][0]["reason"])
+
+    def test_finder_failures_propagate_and_do_not_count_as_reveals(self):
+        with patch.object(cl, "_inspect_tree_for_user_quarantine", return_value=(0, False, "manual")):
+            plan = cl.build_cleanup_plan(self.report, quarantine_root=self.qroot)
+        plan["finder_reveal"] = plan["finder_reveal"][:3]
+        out, err = io.StringIO(), io.StringIO()
+        results = [subprocess.CompletedProcess([], 1), OSError("cannot launch"),
+                   subprocess.CompletedProcess([], 0)]
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
+                patch("builtins.input", return_value="y"), \
+                patch("goodbye_rosetta.cleanup.subprocess.run", side_effect=results) as opener:
+            exe = cl.CleanupExecutor(quarantine_root=self.qroot, use_color=False)
+            self.assertEqual(exe.execute(plan), 1)
+        self.assertEqual(opener.call_count, 3)
+        self.assertIn(str(self.conda), err.getvalue())
+        self.assertIn("cannot launch", err.getvalue())
+        self.assertIn("1 revealed in Finder", out.getvalue())
+        self.assertNotIn("Cleanup complete", out.getvalue())
+        self.assertFalse(self.qroot.exists())
 
     def test_forbidden_roots_and_symlinks_never_quarantined(self):
         link_app = self.home / "Link.app"
