@@ -130,6 +130,10 @@ def fingerprint(path: Path) -> str:
     return result.hexdigest()
 
 
+def _snapshot_source(src: Path) -> dict:
+    return {"identity": _identity(src), "parent": _identity(src.parent), "sha256": fingerprint(src)}
+
+
 def _verify_move(move: dict, *, restored: bool, full: bool = True) -> None:
     src, dest = Path(move["original_path"]), Path(move["quarantine_path"])
     if restored:
@@ -322,7 +326,8 @@ class QuarantineSession:
         if formulae or casks:
             self._append({"type": "arm_packages_installed", "formulae": formulae, "casks": casks})
 
-    def _quarantine(self, paths: List[Path], kind: str, reason: str, sudo: bool) -> bool:
+    def _quarantine(self, paths: List[Path], kind: str, reason: str, sudo: bool,
+                    snapshots: Optional[Dict[Path, dict]] = None) -> bool:
         if not paths or self.dry_run:
             return True
         folder = self.session_dir / "deleted"
@@ -338,8 +343,10 @@ class QuarantineSession:
             _check(not _present(dest), f"Quarantine slot occupied: {dest}")
             _check(src.lstat().st_dev == folder.stat().st_dev,
                    f"Use a quarantine on the same volume as {src}")
-            moves.append({"original_path": str(src), "quarantine_path": str(dest), "sha256": fingerprint(src),
-                          "identity": _identity(src), "parent": _identity(src.parent)})
+            if snapshots is not None:
+                _check(src == path, f"Source changed: {path}")
+            snapshot = snapshots[path] if snapshots is not None else _snapshot_source(src)
+            moves.append({"original_path": str(src), "quarantine_path": str(dest), **snapshot})
         # One durable intent for the entire batch before the first rename. Each
         # slot's inode records progress without rewriting a large JSON file per link.
         action = {"type": kind, "moves": moves, "reason": reason, "requires_sudo": sudo,
@@ -357,6 +364,22 @@ class QuarantineSession:
         action["pending"] = False
         self.save_manifest()
         return True
+
+    def quarantine_reviewed(self, reviewed: Dict[Path, str]) -> None:
+        """Commit one cleanup batch. A stale selection must not become the latest session."""
+        if not reviewed or self.dry_run:
+            return
+        snapshots = {}
+        for path, expected in reviewed.items():
+            _check(_canonical(path) == path, f"Source changed: {path}")
+            snapshot = _snapshot_source(path)
+            _check(snapshot["sha256"] == expected, f"Target changed since inspection: {path}")
+            snapshots[path] = snapshot
+
+        with self.applying():
+            self.record_step("cleanup_manual_leftovers", "running")
+            self._quarantine(list(reviewed), "quarantined_path", "Guided cleanup", False, snapshots)
+            self.record_step("cleanup_manual_leftovers", "awaiting_verification")
 
     def quarantine_path(self, target: Path, requires_sudo: bool = False, reason: str = "") -> bool:
         if not _present(target):

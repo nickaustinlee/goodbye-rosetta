@@ -78,6 +78,8 @@ python3 lab.py auto --accept-rosetta-license --collect-dir ../../lab-results/aut
 # Or run individual suites manually:
 python3 lab.py status
 python3 lab.py test smoke
+# Smoke + recovery and cleanup drills in a private directory, no Rosetta install
+python3 lab.py test cleanup --refresh
 # After a final smoke PASS, and only with permission to accept Apple's Rosetta license:
 python3 lab.py test migration --accept-rosetta-license
 # Full expanded 17-stage battery (adds Universal+Intel helper, forced Rosetta, LaunchAgent,

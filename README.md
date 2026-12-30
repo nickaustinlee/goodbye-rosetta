@@ -183,6 +183,8 @@ Works anytime (before or after `apply`, even without Intel Homebrew). Shows disk
 ./goodbye-rosetta cleanup --fast                             # Skip disk-wide system_profiler scan
 ```
 
+Cleanup hashes eligible files and directories during review, including in dry runs. Large runtimes can take time to read. If a selected item changes before confirmation, cleanup stops before moving the batch. Run cleanup again to review the new contents. A failed Finder request returns a nonzero exit code and leaves any verified quarantine available for rollback.
+
 ### `rollback` — Verify, restore, or delete quarantines
 Uses v2 checksummed manifests (`~/.goodbye-rosetta/quarantine/`), refuses to overwrite post-migration shell edits or new files, and verifies SHA-256 hashes before and after restore.
 

@@ -322,7 +322,7 @@ if __name__ == "__main__":
     rent.add_argument("--max-host-usd",type=Decimal,required=True)
     rent.add_argument("--accept-24-hour-charge",required=True,action="store_true")
     test = sub.add_parser("test")
-    test.add_argument("mode",choices=("smoke","migration","battery"))
+    test.add_argument("mode",choices=("smoke","cleanup","migration","battery"))
     test.add_argument("--refresh",action="store_true",help="Upload and test the current local source")
     test.add_argument("--accept-rosetta-license",action="store_true")
     auto = sub.add_parser("auto", help="Wait for SSM Online, run smoke + full battery, then collect verified results.")
