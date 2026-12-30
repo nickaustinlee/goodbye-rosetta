@@ -558,6 +558,108 @@ class ApplyExecutor:
         self._warn(warning)
         return line
 
+    @classmethod
+    def _extract_heredocs(cls, line: str) -> Tuple[List[Tuple[str, bool, bool]], bool]:
+        """Extract POSIX here-document specs `(delimiter, strip_tabs, quoted)` from one line.
+
+        Skips comments, quoted strings, escapes, here-strings (`<<<`), and arithmetic
+        `((...))`. Returns `(specs, ambiguous)`.
+        """
+        specs: List[Tuple[str, bool, bool]] = []
+        n = len(line)
+        i = 0
+        in_sq = in_dq = escaped = False
+        arith_depth = 0
+        while i < n:
+            ch = line[i]
+            if escaped:
+                escaped = False
+                i += 1
+                continue
+            if ch == "\\" and not in_sq:
+                escaped = True
+                i += 1
+                continue
+            if ch == "'" and not in_dq:
+                in_sq = not in_sq
+                i += 1
+                continue
+            if ch == '"' and not in_sq:
+                in_dq = not in_dq
+                i += 1
+                continue
+            if in_sq or in_dq:
+                i += 1
+                continue
+            if ch == "#" and (i == 0 or line[i - 1] in " \t;|&()<>"):
+                break
+            if line[i:i + 2] == "((":
+                arith_depth += 1
+                i += 2
+                continue
+            if line[i:i + 2] == "))" and arith_depth > 0:
+                arith_depth -= 1
+                i += 2
+                continue
+            if arith_depth == 0 and line[i:i + 2] == "<<":
+                if line[i:i + 3] == "<<<":
+                    i += 3
+                    continue
+                i += 2
+                strip_tabs = False
+                if i < n and line[i] == "-":
+                    strip_tabs = True
+                    i += 1
+                while i < n and line[i] in " \t":
+                    i += 1
+                delim_chars: List[str] = []
+                quoted = False
+                while i < n and line[i] not in " \t\r\n;|&<>()#":
+                    c = line[i]
+                    if c == "'":
+                        quoted = True
+                        i += 1
+                        start = i
+                        while i < n and line[i] != "'":
+                            i += 1
+                        if i >= n:
+                            return specs, True
+                        delim_chars.append(line[start:i])
+                        i += 1
+                    elif c == '"':
+                        quoted = True
+                        i += 1
+                        closed = False
+                        while i < n:
+                            if line[i] == "\\" and i + 1 < n and line[i + 1] in ('"', "\\", "$", "`"):
+                                delim_chars.append(line[i + 1])
+                                i += 2
+                                continue
+                            if line[i] == '"':
+                                closed = True
+                                i += 1
+                                break
+                            delim_chars.append(line[i])
+                            i += 1
+                        if not closed:
+                            return specs, True
+                    elif c == "\\":
+                        quoted = True
+                        if i + 1 >= n or line[i + 1] in "\r\n":
+                            return specs, True
+                        delim_chars.append(line[i + 1])
+                        i += 2
+                    else:
+                        delim_chars.append(c)
+                        i += 1
+                delim = "".join(delim_chars)
+                if not delim:
+                    return specs, True
+                specs.append((delim, strip_tabs, quoted))
+                continue
+            i += 1
+        return specs, False
+
     def _shell_state(self, path: Path) -> tuple:
         if path.is_symlink() and not path.exists():
             return ("dangling_symlink", os.readlink(path))
@@ -571,8 +673,14 @@ class ApplyExecutor:
         result = Result.SUCCESS
         for name in SHELL_NAMES:
             target = Path.home() / name
-            if name != ".zprofile" and target.is_symlink() and not target.exists():
-                self.shell_updates[target] = self._shell_state(target)
+            if target.is_symlink() and not target.exists():
+                link_target = os.readlink(target)
+                if name == ".zprofile":
+                    raise ValueError(
+                        f"Required shell profile {target} is a broken symlink (-> {link_target}). "
+                        f"Fix or replace {target} before retrying."
+                    )
+                self.shell_updates[target] = ("dangling_symlink", link_target)
                 self._warn(f"Skipping broken shell symlink: {target}")
                 continue
             try:
@@ -588,6 +696,15 @@ class ApplyExecutor:
                         self._warn(f"Skipping unmodified shell file ({exc}): {target}")
                         continue
                 raise
+            if state[0] == "dangling_symlink":
+                if name == ".zprofile":
+                    raise ValueError(
+                        f"Required shell profile {target} is a broken symlink (-> {state[1]}). "
+                        f"Fix or replace {target} before retrying."
+                    )
+                self.shell_updates[target] = state
+                self._warn(f"Skipping broken shell symlink: {target}")
+                continue
             self.shell_updates[target] = state
             dest, before = state
             if name != ".zprofile" and before is None:
@@ -598,13 +715,50 @@ class ApplyExecutor:
             out_lines = []
             has_top_level_native = False
             depth = 0
+            heredocs: List[Tuple[str, bool, bool]] = []
             for n, line in enumerate(lines, 1):
+                if heredocs:
+                    out_lines.append(line)
+                    delim, strip_tabs, quoted = heredocs[0]
+                    candidate = line.rstrip("\r\n")
+                    if strip_tabs:
+                        candidate = candidate.lstrip("\t")
+                    if candidate == delim:
+                        heredocs.pop(0)
+                    elif not quoted and ("/usr/local/bin/brew" in line or "/usr/local/opt/" in line) and (
+                        "$(" in line or "`" in line
+                    ):
+                        warning = (
+                            f"Review {target}:{n} manually. Unquoted here-document references "
+                            "/usr/local inside command substitution."
+                        )
+                        self.path_warnings.append(warning)
+                        self._warn(warning)
+                    continue
+                line_heredocs, ambiguous = self._extract_heredocs(line)
+                if ambiguous:
+                    warning = f"Review {target}:{n} manually. Ambiguous here-document syntax."
+                    self.path_warnings.append(warning)
+                    self._warn(warning)
+                    out_lines.append(line)
+                    continue
                 eff_depth, next_depth = self._update_shell_depth(line, depth)
                 new_line = self._shell_line(line, target, n, eff_depth)
                 if eff_depth == 0 and self._NATIVE_SHELLENV_RE.match(new_line.rstrip("\r\n")):
                     has_top_level_native = True
                 out_lines.append(new_line)
                 depth = next_depth
+                if line_heredocs:
+                    heredocs.extend(line_heredocs)
+            if heredocs:
+                warning = f"Review {target} manually. Unclosed here-document ({heredocs[0][0]})."
+                self.path_warnings.append(warning)
+                self._warn(warning)
+                if name in (".zprofile", ".bash_profile") and not has_top_level_native:
+                    raise ValueError(
+                        f"Unclosed here-document ({heredocs[0][0]}) in {target}. "
+                        "Fix manually before updating shell config."
+                    )
             updated = "".join(out_lines)
             if name in (".zprofile", ".bash_profile") and not has_top_level_native:
                 updated += f"\n# Apple Silicon Homebrew\n{native}\n"
@@ -787,10 +941,15 @@ class ApplyExecutor:
                         or item.get("file_version") != file_version(path)):
                     raise RuntimeError(f"Cleanup target changed since inspection: {path}")
                 expected_sha = item.get("sha256")
+                if not isinstance(expected_sha, str) or not re.fullmatch(r"[0-9a-f]{64}", expected_sha):
+                    raise RuntimeError(
+                        f"Missing content fingerprint from inspection for {path}; "
+                        "re-run inspection for a fresh review before removing it."
+                    )
                 snapshot = None
                 if not self.dry_run:
                     snapshot = _snapshot_source(path)
-                    if expected_sha and snapshot["sha256"] != expected_sha:
+                    if snapshot["sha256"] != expected_sha:
                         raise RuntimeError(f"Cleanup target contents changed since inspection: {path}")
                 if self.quarantine is not None and not self.dry_run:
                     ok = self.quarantine._quarantine(

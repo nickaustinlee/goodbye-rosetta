@@ -13,7 +13,7 @@ Thanks for helping make Apple Silicon migrations safer for everyone!
 All local tests run in isolated temporary directories and never modify your Mac:
 
 ```bash
-# Core application regression suite (131 tests)
+# Core application regression suite (139 tests)
 /usr/bin/python3 -B -m unittest discover -s tests -v
 
 # Optional AWS lab offline tests (16 tests, zero cloud calls)

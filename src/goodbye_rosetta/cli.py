@@ -20,6 +20,7 @@ from .quarantine import (
     list_quarantine_sessions,
     purge_quarantine_session,
     restore_quarantine_session,
+    session_legacy_review_reasons,
     verify_quarantine_session,
 )
 from .report import render_plan_markdown, render_plan_terminal, render_verify_diff
@@ -184,6 +185,15 @@ def cmd_rollback(args: argparse.Namespace) -> int:
         deletable = []
         blocked = []
         for s in sessions:
+            legacy_reasons = session_legacy_review_reasons(s["manifest"])
+            if legacy_reasons:
+                print(
+                    f"Skipping legacy session {s['session_id']} in --all "
+                    f"({'; '.join(legacy_reasons)}). Review explicitly with "
+                    f"rollback delete --session {s['session_id']} --dry-run."
+                )
+                blocked.append(s)
+                continue
             ok, msg = purge_quarantine_session(Path(s["path"]), dry_run=True, root=qroot, expected=s["manifest"])
             print(msg)
             if ok:
@@ -257,6 +267,9 @@ def cmd_rollback(args: argparse.Namespace) -> int:
         print(f"Path               : {target['path']}")
         if target["manifest"]["state"] == "purging":
             print("Deletion has already started. Continuing permanently removes remaining items.")
+        legacy_reasons = session_legacy_review_reasons(target["manifest"])
+        for reason in legacy_reasons:
+            print(f"WARNING            : {reason}")
         if args.dry_run:
             ok, msg = purge_quarantine_session(Path(target["path"]), dry_run=True, root=qroot,
                                                expected=target["manifest"], allow_sudo_vagrant=args.sudo_vagrant)
@@ -266,13 +279,20 @@ def cmd_rollback(args: argparse.Namespace) -> int:
             reply = input("\nPermanently delete this quarantine forever? [y/N]: ").strip().lower()
             if reply in ("y", "yes") and args.sudo_vagrant:
                 reply = input("Allow sudo for protected Vagrant contents in this session? [y/N]: ").strip().lower()
+            if reply in ("y", "yes") and legacy_reasons:
+                reply = input(
+                    "Confirm you reviewed this legacy v1 session despite missing digest coverage? [y/N]: "
+                ).strip().lower()
         except EOFError:
             reply = ""
         if reply not in ("y", "yes"):
             print("Aborted — quarantine kept intact.")
             return 0
-        ok, msg = purge_quarantine_session(Path(target["path"]), root=qroot, expected=target["manifest"],
-                                           allow_sudo_vagrant=args.sudo_vagrant)
+        ok, msg = purge_quarantine_session(
+            Path(target["path"]), root=qroot, expected=target["manifest"],
+            allow_sudo_vagrant=args.sudo_vagrant,
+            allow_legacy_purge=bool(legacy_reasons),
+        )
         print(msg)
         return 0 if ok else 1
 

@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from .macho import is_intel_problem
+from .macho import classify_archs, inspect_macho_archs, is_intel_problem
 from .planner import VENDOR_UPDATER_HINTS, _is_vagrant_binary
 from .quarantine import (
     DEFAULT_QUARANTINE_ROOT,
@@ -29,18 +29,47 @@ FORBIDDEN_PATHS = {
 LARGE_HASH_NOTICE_BYTES = 256 * 1024 * 1024  # Show stderr progress before hashing trees >= 256 MiB
 
 
-def _relocated_archive_root(path: Path) -> Optional[Path]:
-    """Return an enclosing Previously Relocated Items archive root only when confirmed.
+def _is_confirmed_conda_archive(path: Path) -> bool:
+    """Confirm a candidate archived Conda directory has real, non-native Conda layout markers."""
+    try:
+        if not path.is_dir() or path.is_symlink():
+            return False
+        if not (path / "conda-meta").is_dir():
+            return False
+        has_runtime_bin = (
+            (path / "bin" / "python").exists()
+            or (path / "bin" / "conda").exists()
+            or (path / "condabin" / "conda").exists()
+        )
+        if not has_runtime_bin:
+            return False
+        py = path / "bin" / "python"
+        if py.is_file():
+            archs = inspect_macho_archs(py)
+            if archs and not is_intel_problem(classify_archs(archs)):
+                return False
+        return True
+    except OSError:
+        return False
 
-    Never expands a live Conda installation or an arbitrary parent directory.
+
+def _relocated_archive_root(path: Path) -> Optional[Path]:
+    """Return an enclosing Apple Previously Relocated Items Conda root only when confirmed.
+
+    Requires exact `/Users/Shared/Previously Relocated Items` ancestry and an independently
+    confirmed Conda layout (`conda-meta` + python/conda binary, non-native). Never expands
+    arbitrary user folders (e.g. `Previously Relocated Items - Notes/miniconda-project`) or
+    live Conda installations.
     """
     parents = list(path.parents)
     for idx, parent in enumerate(parents):
-        if "Previously Relocated Items" in parent.name:
-            # If the relocated items folder contains an archived runtime subdir (e.g.
-            # Previously Relocated Items/Security/anaconda3), target that archived subdir.
+        if parent == Path("/Users/Shared/Previously Relocated Items"):
             for child in reversed(parents[:idx]):
-                if child.name in ("anaconda2", "anaconda3") or child.name.startswith(("miniconda", "miniforge", "mambaforge")):
+                if (
+                    (child.name in ("anaconda2", "anaconda3")
+                     or child.name.startswith(("miniconda", "miniforge", "mambaforge")))
+                    and _is_confirmed_conda_archive(child)
+                ):
                     return child
             return None
     return None

@@ -177,6 +177,42 @@ def _safe_bundle_child(bundle_root: Path, base_dir: Path, rel_name: str) -> Opti
     return candidate
 
 
+def _strip_script_comments(snippet: str) -> str:
+    """Strip shebang line and unquoted shell `#` comments from a launcher script."""
+    out_lines: List[str] = []
+    for idx, line in enumerate(snippet.splitlines()):
+        if idx == 0 and line.startswith("#!"):
+            continue
+        in_sq = in_dq = escaped = False
+        cut = len(line)
+        for pos, ch in enumerate(line):
+            if escaped:
+                escaped = False
+                continue
+            if ch == "\\" and not in_sq:
+                escaped = True
+            elif ch == "'" and not in_dq:
+                in_sq = not in_sq
+            elif ch == '"' and not in_sq:
+                in_dq = not in_dq
+            elif ch == "#" and not in_sq and not in_dq and (pos == 0 or line[pos - 1] in " \t;|&()<>"):
+                cut = pos
+                break
+        out_lines.append(line[:cut])
+    return "\n".join(out_lines)
+
+
+def _launcher_references_sibling(snippet: str, sibling_name: str) -> bool:
+    """Return True when non-comment launcher script code references sibling_name as a token/path segment."""
+    code = _strip_script_comments(snippet)
+    if not code:
+        return False
+    return bool(re.search(
+        rf"(?<![A-Za-z0-9_.-]){re.escape(sibling_name)}(?![A-Za-z0-9_.-])",
+        code,
+    ))
+
+
 def _inspect_embedded_bundle(bundle_root: Path, item: Path) -> Tuple[str, Optional[Tuple[int, int]]]:
     """Safely inspect an embedded .app/.xpc/.framework inside bundle_root."""
     try:
@@ -194,9 +230,13 @@ def _inspect_embedded_bundle(bundle_root: Path, item: Path) -> Tuple[str, Option
         sub_exe = sub.get("CFBundleExecutable")
         if isinstance(sub_exe, str) and sub_exe.strip():
             exe = _safe_bundle_child(item, item / "Contents" / "MacOS", sub_exe.strip())
-            if exe and exe.is_file():
-                return classify_archs(inspect_macho_archs(exe)), fid
-            return "non_macho", fid
+            if exe is None:
+                scan_warning(item, f"Declared CFBundleExecutable escapes bundle ({sub_exe.strip()})")
+                return "non_macho", fid
+            if not exe.exists() or not exe.is_file():
+                scan_warning(item, f"Declared CFBundleExecutable missing or not a regular file ({sub_exe.strip()})")
+                return "non_macho", fid
+            return classify_archs(inspect_macho_archs(exe)), fid
         macos_dir = item / "Contents" / "MacOS"
         if macos_dir.is_dir():
             try:
@@ -246,7 +286,10 @@ def inspect_app_bundle(app_path: Path) -> Dict[str, Any]:
 
     exe_path: Optional[Path] = None
     declared_exe_invalid = False
-    if exe_name:
+    if "CFBundleExecutable" in info and not exe_name:
+        scan_warning(app_path, "Invalid CFBundleExecutable in Info.plist")
+        declared_exe_invalid = True
+    elif exe_name:
         base_dir = target_bundle if is_ios_wrapped else target_bundle / "Contents" / "MacOS"
         exe_path = _safe_bundle_child(target_bundle, base_dir, exe_name)
         if exe_path is None:
@@ -254,6 +297,9 @@ def inspect_app_bundle(app_path: Path) -> Dict[str, Any]:
             declared_exe_invalid = True
         elif not exe_path.exists():
             scan_warning(app_path, f"Declared CFBundleExecutable missing ({exe_name})")
+            declared_exe_invalid = True
+        elif not exe_path.is_file():
+            scan_warning(app_path, f"Declared CFBundleExecutable is not a regular file ({exe_name})")
             declared_exe_invalid = True
 
     archs: Optional[Set[str]] = None
@@ -297,8 +343,8 @@ def inspect_app_bundle(app_path: Path) -> Dict[str, Any]:
                             c_archs = inspect_macho_archs(candidate)
                             if not c_archs:
                                 continue
-                            # Only promote a sibling binary if the launcher script actually references it.
-                            if candidate.name in snippet and referenced_archs is None:
+                            # Only promote a sibling binary if non-comment launcher code actually references it.
+                            if _launcher_references_sibling(snippet, candidate.name) and referenced_archs is None:
                                 referenced_archs = c_archs
                                 referenced_name = candidate.name
                             elif is_intel_problem(classify_archs(c_archs)):
@@ -433,12 +479,20 @@ def _inspect_app(path: Path) -> Optional[dict]:
 
 
 def _is_archive_or_conda_parent(parent: Path) -> bool:
+    if parent == Path("/Users/Shared/Previously Relocated Items"):
+        return True
     name = parent.name
-    return (
-        name in ("anaconda2", "anaconda3")
-        or name.startswith(("miniconda", "miniforge", "mambaforge"))
-        or "Previously Relocated Items" in name
-    )
+    if name in ("anaconda2", "anaconda3") or name.startswith(("miniconda", "miniforge", "mambaforge")):
+        try:
+            return (
+                (parent / "conda-meta").is_dir()
+                or (parent / "bin" / "python").exists()
+                or (parent / "bin" / "conda").exists()
+                or (parent / "condabin" / "conda").exists()
+            )
+        except OSError:
+            return False
+    return False
 
 
 def audit_applications(include_system_profiler: bool = True) -> Dict[str, Any]:

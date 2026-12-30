@@ -10,7 +10,7 @@ To earn high confidence before running `goodbye-rosetta apply` on any personal M
 
 | Test Layer | Environment | Scope | Result |
 | :--- | :--- | :--- | :--- |
-| **1. Core Unit & Fault-Injection Suite** | Local macOS + GitHub Actions (`macos-latest`) | 131 tests across `tests/` (Mach-O, planner, executor, cleanup, recovery, reporting, red-team regressions) | **131 / 131 PASS** (~1s) |
+| **1. Core Unit & Fault-Injection Suite** | Local macOS + GitHub Actions (`macos-latest`) | 139 tests across `tests/` (Mach-O, planner, executor, cleanup, recovery, reporting, red-team regressions) | **139 / 139 PASS** (~1s) |
 | **2. Lab Safety & Watchdog Suite** | Offline local + CDK synthesis | 16 tests + CloudFormation template assertions (`infrastructure/aws-mac/`) | **16 / 16 PASS** (<1s) |
 | **3. Live Apple Silicon Hardware Battery** | Disposable **AWS EC2 Mac mini (`mac2.metal`, Apple M1, macOS 26.7.4 / Build `25G429`)** | 17 end-to-end stages exercising real Rosetta 2, Intel & ARM64 Homebrew, `sudo`, rollback, `P_TRANSLATED`, Vagrant, Git packfiles, DB warnings & guided `cleanup` | **17 / 17 PASS** |
 
@@ -31,7 +31,7 @@ Running on an actual cloud-hosted M1 Mac mini — followed by a full live dogfoo
 
 ---
 
-## Layer 1: Core Unit & Fault-Injection Suite (131 Tests)
+## Layer 1: Core Unit & Fault-Injection Suite (139 Tests)
 
 Run locally anytime in under a second (uses isolated temporary directories and never touches your Mac):
 
