@@ -232,6 +232,18 @@ As with any system-level tool, always inspect `./goodbye-rosetta plan` and `./go
 
 ---
 
+## Disclaimer
+
+Goodbye Rosetta is free, open-source software licensed under the [Apache License 2.0](LICENSE) and is provided **"AS IS"**, without warranty of any kind, express or implied. **You use this software at your own risk.**
+
+Although the author verified this tool across automated regression tests, a live AWS EC2 Mac mini (M1), and a real-world MacBook Pro (M4 Pro) migration, every macOS environment is unique (custom Homebrew taps, shell configurations, permissions, local databases, and third-party software). Before making any changes to your machine, you are strongly encouraged to:
+
+- **Audit the source code** (`src/goodbye_rosetta/` — zero third-party dependencies, plain Python standard library).
+- **Back up your Mac independently** (Time Machine, database dumps, and important projects) before running destructive steps or deleting rollback quarantines.
+- **Preview first** with `./goodbye-rosetta plan`, `./goodbye-rosetta apply --dry-run`, and `./goodbye-rosetta cleanup --dry-run`, and keep rollback quarantine enabled until you've confirmed everything works.
+
+---
+
 ## FAQ & Troubleshooting
 
 <details>
