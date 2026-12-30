@@ -1,11 +1,11 @@
 ![Goodbye Rosetta — Apple Silicon Migration Buddy](assets/social-preview.png)
 
-# Goodbye Rosetta — Apple Silicon Migration Buddy (`goodbye-rosetta`)
+# Goodbye Rosetta — Apple Silicon Migration Buddy
 
 [![CI Tests](https://github.com/nickaustinlee/goodbye-rosetta/actions/workflows/tests.yml/badge.svg)](https://github.com/nickaustinlee/goodbye-rosetta/actions/workflows/tests.yml)
 [![macOS Apple Silicon](https://img.shields.io/badge/macOS-Apple%20Silicon%20(arm64)-000000?logo=apple&logoColor=white)](#requirements)
-[![Python 3.9+ Zero Dependencies](https://img.shields.io/badge/python-3.9%2B%20(zero%20dependencies)-3776AB?logo=python&logoColor=white)](#quick-start)
-[![Live Tested on AWS M1 Mac](https://img.shields.io/badge/live%20tested-AWS%20M1%20Mac%20mini%20(17%2F17%20PASS)-brightgreen)](TESTING.md)
+[![Python 3.9+ Zero Deps](https://img.shields.io/badge/python-3.9%2B%20(zero%20deps)-3776AB?logo=python&logoColor=white)](#quick-start)
+[![Live Tested on AWS M1 Mac](https://img.shields.io/badge/live%20tested-AWS%20M1%20Mac%20(17%2F17%20PASS)-brightgreen)](TESTING.md)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 
 **The developer-friendly Apple Silicon Migration Buddy for Apple's upcoming Rosetta 2 deprecation — turning an error-prone, hours-long developer migration on Mac into a few safe, reversible CLI commands.**
@@ -104,7 +104,7 @@ Every step prompts `[y/N]` and keeps a verified rollback quarantine in `~/.goodb
 
 ```bash
 # 0. If `plan` warns about local databases (e.g. /usr/local/var/mysql or postgresql@*),
-#    back them up separately first (quarantine never deletes them, but always keep a dump):
+#    back them up separately first (quarantine never deletes them, keep a dump anyway):
 #    mysqldump --all-databases > ~/mysql-backup.sql
 
 # 1. Inspect your Mac and save a before-migration baseline
@@ -114,8 +114,8 @@ Every step prompts `[y/N]` and keeps a verified rollback quarantine in `~/.goodb
 # 2. Preview every step & shell diff with zero side effects
 ./goodbye-rosetta apply --dry-run
 
-# 3. Pass 1: Install /opt/homebrew, reinstall leaves/casks natively, and update shell configs.
-#    -> Answer N when asked to quarantine/retire /usr/local so Intel stays intact while you test.
+# 3. Pass 1: Install /opt/homebrew, reinstall leaves/casks natively, update shells.
+#    -> Answer N to quarantining /usr/local so Intel stays intact while you test.
 ./goodbye-rosetta apply
 
 # 4. Open a BRAND-NEW Terminal window and confirm native tools work
@@ -127,11 +127,11 @@ file "$(which node)" "$(which python3)"
 #    -> Answer y to quarantine /usr/local (fully reversible via `rollback`).
 ./goodbye-rosetta apply
 
-# 6. Optional: sweep up remaining user-owned Intel leftovers (old Conda/pyenv, Intel apps/helpers)
+# 6. Optional: sweep remaining user-owned Intel leftovers (Conda/pyenv, apps/helpers)
 ./goodbye-rosetta cleanup --dry-run
 ./goodbye-rosetta cleanup
 
-# 7. Restart IDEs/apps (or reboot), then verify what was resolved against your baseline
+# 7. Restart IDEs/apps (or reboot), then verify progress against your baseline
 ./goodbye-rosetta verify --baseline ~/mb-before.json
 
 # 8. Days or weeks later, reclaim disk space once you no longer need rollback
@@ -162,24 +162,46 @@ Every binary is inspected with a pure-Python **Mach-O header parser** (thin & Un
 Separates **Programmatic Steps** (`apply`), **User-Only Steps** (vendor updates, app rebuilds, DB migration), and **Non-Blocking Items** (legacy Steam games, Apple's factory `HighPoint*.kext`).
 
 ```bash
-./goodbye-rosetta plan                                       # Full terminal report + plan
-./goodbye-rosetta plan --verbose                             # Show all safe apps, brew leaves & archive bundles
-./goodbye-rosetta plan --fast                                # Skip slower disk-wide system_profiler scan
-./goodbye-rosetta plan --json ~/mb-before.json               # Save baseline snapshot for `verify --baseline`
-./goodbye-rosetta plan --markdown report.md --redact-home    # Shareable Markdown report (~ instead of /Users/<you>)
-./goodbye-rosetta plan --skip-formula foo --skip-cask bar    # Exclude specific packages from the plan
-./goodbye-rosetta plan --save-script migrate.sh              # Export standalone Bash launcher with bundled Python
+# Full terminal report + plan
+./goodbye-rosetta plan
+
+# Show all safe apps, brew leaves & archive bundles
+./goodbye-rosetta plan --verbose
+
+# Skip slower disk-wide system_profiler scan
+./goodbye-rosetta plan --fast
+
+# Save baseline snapshot for `verify --baseline`
+./goodbye-rosetta plan --json ~/mb-before.json
+
+# Shareable Markdown report (~ instead of /Users/<you>)
+./goodbye-rosetta plan --markdown report.md --redact-home
+
+# Exclude specific packages from the plan
+./goodbye-rosetta plan --skip-formula foo --skip-cask bar
+
+# Export standalone Bash launcher with bundled Python
+./goodbye-rosetta plan --save-script migrate.sh
 ```
 
 ### `apply` — Interactive migration (rollback ON by default)
 Saves a SHA-256-verified backup to `~/goodbye-rosetta-backup-<session>/`, gates every step on its prerequisites (a failed backup, package install, or service stop blocks `/usr/local` removal), previews unified shell diffs, and quarantines removed items using atomic same-volume moves.
 
 ```bash
-./goodbye-rosetta apply --dry-run                            # Preview with zero disk or command side effects
-./goodbye-rosetta apply                                      # Interactive migration with rollback quarantine ON
-./goodbye-rosetta apply --skip-formula foo --skip-cask bar   # Omit specific formulae/casks intentionally
-./goodbye-rosetta apply --quarantine-dir /path/on/same/vol   # Custom quarantine root (same volume)
-./goodbye-rosetta apply --no-rollback                        # Permanent mode (USE AT YOUR OWN RISK; also -no-rollback)
+# Preview with zero disk or command side effects
+./goodbye-rosetta apply --dry-run
+
+# Interactive migration with rollback quarantine ON
+./goodbye-rosetta apply
+
+# Omit specific formulae/casks intentionally
+./goodbye-rosetta apply --skip-formula foo --skip-cask bar
+
+# Custom quarantine root (must be on the same volume)
+./goodbye-rosetta apply --quarantine-dir /path/on/same/vol
+
+# Permanent mode (USE AT YOUR OWN RISK; also -no-rollback)
+./goodbye-rosetta apply --no-rollback
 ```
 
 ### `cleanup` — Guided zero-sudo leftover cleanup
@@ -189,9 +211,14 @@ Works anytime (before or after `apply`, even without Intel Homebrew). Shows disk
 3. **Vendor-managed & non-blocking items** (Adobe/Microsoft helpers, Parallels helpers, Steam legacy games, Apple kexts) — explicitly skipped so you don't accidentally break working software.
 
 ```bash
-./goodbye-rosetta cleanup --dry-run                          # Preview all leftovers, sizes, warnings & Finder reveals
-./goodbye-rosetta cleanup                                    # Interactive walkthrough (quarantine ON, zero sudo)
-./goodbye-rosetta cleanup --fast                             # Skip disk-wide system_profiler scan
+# Preview all leftovers, sizes, warnings & Finder reveals
+./goodbye-rosetta cleanup --dry-run
+
+# Interactive walkthrough (quarantine ON, zero sudo)
+./goodbye-rosetta cleanup
+
+# Skip disk-wide system_profiler scan
+./goodbye-rosetta cleanup --fast
 ```
 
 Cleanup hashes eligible files and directories during review, including in dry runs. Large runtimes can take time to read. If a selected item changes before confirmation, cleanup stops before moving the batch. Run cleanup again to review the new contents. A failed Finder request returns a nonzero exit code and leaves any verified quarantine available for rollback.
@@ -200,15 +227,15 @@ Cleanup hashes eligible files and directories during review, including in dry ru
 Uses v2 checksummed manifests (`~/.goodbye-rosetta/quarantine/`), refuses to overwrite post-migration shell edits or new files, and verifies SHA-256 hashes before and after restore.
 
 ```bash
-./goodbye-rosetta rollback list                              # List sessions, state & disk usage
-./goodbye-rosetta rollback verify                            # Read-only SHA-256 check of latest session
-./goodbye-rosetta rollback --dry-run                         # Preview exact files/dirs to restore
-./goodbye-rosetta rollback                                   # Restore latest session (prompts [y/N])
-./goodbye-rosetta rollback --session SESSION_ID              # Restore a specific session (multi-pass: newest first)
-./goodbye-rosetta rollback delete --dry-run                  # Preview permanent deletion
-./goodbye-rosetta rollback delete                            # Permanently delete latest quarantine
-./goodbye-rosetta rollback delete --all                      # Permanently delete all verified sessions
-./goodbye-rosetta rollback delete --session ID --sudo-vagrant  # Delete root-owned /opt/vagrant quarantine
+./goodbye-rosetta rollback list             # List sessions, state & disk usage
+./goodbye-rosetta rollback verify           # Read-only SHA-256 check of latest
+./goodbye-rosetta rollback --dry-run        # Preview exact files to restore
+./goodbye-rosetta rollback                  # Restore latest session ([y/N])
+./goodbye-rosetta rollback --session ID     # Restore specific session (newest first)
+./goodbye-rosetta rollback delete --dry-run # Preview permanent deletion
+./goodbye-rosetta rollback delete           # Permanently delete latest quarantine
+./goodbye-rosetta rollback delete --all     # Permanently delete all verified sessions
+./goodbye-rosetta rollback delete --session ID --sudo-vagrant  # Root /opt/vagrant
 ```
 
 ### `verify` — Track before/after progress
