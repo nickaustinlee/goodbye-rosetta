@@ -221,6 +221,17 @@ Read the full breakdown, stage-by-stage results, safety boundaries, and reproduc
 
 ---
 
+## Development & Testing Disclosure
+
+This project was authored with AI coding tools under human direction and review. Because a migration utility touches `/usr/local`, shell startup files, and developer toolchains, it was validated rigorously beyond mocked unit tests:
+
+- **Live cloud hardware testing:** Every migration, rollback, conflict-recovery, and cleanup workflow was tested end-to-end on a real **Apple M1 Mac mini** (AWS EC2 `mac2.metal`, macOS 26.7.4) throughout development (17/17 stages passing, alongside 99 automated unit/fault-injection tests).
+- **Real-world human validation:** The final build was validated interactively by a human on a **MacBook Pro (Apple M4 Pro)** via a real-world migration off Rosetta-dependent software (137 Intel Homebrew formulae, 20,911 symlinks, and 21+ GB of legacy runtimes and Intel leftovers).
+
+As with any system-level tool, always inspect `./goodbye-rosetta plan` and `./goodbye-rosetta apply --dry-run` first, keep independent backups of important databases and projects, and leave rollback quarantine enabled (the default) until you've verified your environment.
+
+---
+
 ## FAQ & Troubleshooting
 
 <details>
