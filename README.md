@@ -1,3 +1,5 @@
+![Goodbye Rosetta — Apple Silicon Migration Buddy](assets/social-preview.png)
+
 # Goodbye Rosetta — Apple Silicon Migration Buddy (`goodbye-rosetta`)
 
 [![CI Tests](https://github.com/nickaustinlee/goodbye-rosetta/actions/workflows/tests.yml/badge.svg)](https://github.com/nickaustinlee/goodbye-rosetta/actions/workflows/tests.yml)
