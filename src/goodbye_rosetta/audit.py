@@ -18,8 +18,8 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 from . import __version__
 from .macho import classify_archs, inspect_macho_archs, is_intel_problem
 from .utils import (
-    brew_package_aliases, brew_packages, file_version, mark_incomplete,
-    mtime_year, qualify_leaves, read_plist, run_cmd, scan_warning, track_scan,
+    brew_package_aliases, brew_packages, dirent_key, file_version, fs_identity,
+    mark_incomplete, mtime_year, qualify_leaves, read_plist, run_cmd, scan_warning, track_scan,
 )
 
 P_TRANSLATED = 0x00020000  # sys/proc.h: process is executing under Rosetta 2
@@ -112,9 +112,11 @@ def batch_last_used_dates(paths: List[Path]) -> Dict[str, str]:
 # ---------------------------------------------------------------------------
 
 def find_app_bundles(roots: List[Path], max_depth: int = 3) -> List[Path]:
-    """Find .app bundles under roots without descending into .app/Contents."""
+    """Find .app bundles (case-insensitive) under roots without descending into .app/Contents."""
     found: List[Path] = []
     seen_real: Set[str] = set()
+    seen_ids: Set[Tuple[int, int]] = set()
+    seen_dirents: Set[Tuple[int, int, int, int, str]] = set()
 
     def walk(directory: Path, depth: int) -> None:
         if depth > max_depth:
@@ -130,10 +132,21 @@ def find_app_bundles(roots: List[Path], max_depth: int = 3) -> List[Path]:
             if entry.name.startswith("."):
                 continue
             try:
-                if entry.suffix == ".app" and entry.is_dir():
-                    real = str(entry.resolve())
-                    if real not in seen_real:
+                if entry.suffix.lower() == ".app" and entry.is_dir():
+                    real_path = entry.resolve()
+                    real = str(real_path)
+                    fid = fs_identity(real_path)
+                    dkey = dirent_key(entry)
+                    if (
+                        real not in seen_real
+                        and (fid is None or fid not in seen_ids)
+                        and (dkey is None or dkey not in seen_dirents)
+                    ):
                         seen_real.add(real)
+                        if fid is not None:
+                            seen_ids.add(fid)
+                        if dkey is not None:
+                            seen_dirents.add(dkey)
                         found.append(entry)
                     continue
                 if entry.is_dir() and not entry.is_symlink():
@@ -148,13 +161,68 @@ def find_app_bundles(roots: List[Path], max_depth: int = 3) -> List[Path]:
     return found
 
 
+def _safe_bundle_child(bundle_root: Path, base_dir: Path, rel_name: str) -> Optional[Path]:
+    """Resolve a declared relative executable inside bundle_root without allowing traversal."""
+    if not rel_name or rel_name.startswith("/") or ".." in Path(rel_name).parts:
+        return None
+    candidate = base_dir / rel_name
+    try:
+        root_real = bundle_root.resolve()
+        if candidate.exists() or candidate.is_symlink():
+            cand_real = candidate.resolve()
+            if cand_real != root_real and root_real not in cand_real.parents:
+                return None
+    except (OSError, RuntimeError):
+        return None
+    return candidate
+
+
+def _inspect_embedded_bundle(bundle_root: Path, item: Path) -> Tuple[str, Optional[Tuple[int, int]]]:
+    """Safely inspect an embedded .app/.xpc/.framework inside bundle_root."""
+    try:
+        root_real = bundle_root.resolve()
+        item_real = item.resolve()
+        if item_real != root_real and root_real not in item_real.parents:
+            return "non_macho", None
+        fid = fs_identity(item_real)
+    except (OSError, RuntimeError):
+        return "non_macho", None
+
+    suffix = item.suffix.lower()
+    if suffix in (".app", ".xpc"):
+        sub = read_plist(item / "Contents" / "Info.plist") or {}
+        sub_exe = sub.get("CFBundleExecutable")
+        if isinstance(sub_exe, str) and sub_exe.strip():
+            exe = _safe_bundle_child(item, item / "Contents" / "MacOS", sub_exe.strip())
+            if exe and exe.is_file():
+                return classify_archs(inspect_macho_archs(exe)), fid
+            return "non_macho", fid
+        macos_dir = item / "Contents" / "MacOS"
+        if macos_dir.is_dir():
+            try:
+                for cand in sorted(macos_dir.iterdir()):
+                    if cand.is_file():
+                        st = classify_archs(inspect_macho_archs(cand))
+                        if st != "non_macho":
+                            return st, fid
+            except OSError:
+                scan_warning(macos_dir, "Cannot inspect bundle contents")
+        return "non_macho", fid
+    if suffix == ".framework":
+        status, _ = inspect_bundle_executable(item)
+        return status, fid
+    if item.is_file():
+        return classify_archs(inspect_macho_archs(item)), fid
+    return "non_macho", fid
+
+
 def inspect_app_bundle(app_path: Path) -> Dict[str, Any]:
     """Inspect a .app bundle for architecture, metadata, and embedded Intel helpers."""
     wrapper_dir = app_path / "Wrapper"
     is_ios_wrapped = False
     target_bundle = app_path
     if wrapper_dir.is_dir():
-        wrapped_apps = [p for p in wrapper_dir.iterdir() if p.suffix == ".app" and p.is_dir()]
+        wrapped_apps = [p for p in wrapper_dir.iterdir() if p.suffix.lower() == ".app" and p.is_dir()]
         if wrapped_apps:
             is_ios_wrapped = True
             target_bundle = wrapped_apps[0]
@@ -173,23 +241,28 @@ def inspect_app_bundle(app_path: Path) -> Dict[str, Any]:
     )
     category = str(info.get("LSApplicationCategoryType") or "")
     arch_priority = info.get("LSArchitecturePriority") or []
-    exe_name = info.get("CFBundleExecutable")
+    raw_exe_name = info.get("CFBundleExecutable")
+    exe_name = str(raw_exe_name).strip() if isinstance(raw_exe_name, str) and raw_exe_name.strip() else ""
 
-    if is_ios_wrapped:
-        exe_path = target_bundle / str(exe_name) if exe_name else None
-    else:
-        exe_path = (
-            target_bundle / "Contents" / "MacOS" / str(exe_name)
-            if exe_name
-            else None
-        )
+    exe_path: Optional[Path] = None
+    declared_exe_invalid = False
+    if exe_name:
+        base_dir = target_bundle if is_ios_wrapped else target_bundle / "Contents" / "MacOS"
+        exe_path = _safe_bundle_child(target_bundle, base_dir, exe_name)
+        if exe_path is None:
+            scan_warning(app_path, f"Declared CFBundleExecutable escapes bundle ({exe_name})")
+            declared_exe_invalid = True
+        elif not exe_path.exists():
+            scan_warning(app_path, f"Declared CFBundleExecutable missing ({exe_name})")
+            declared_exe_invalid = True
 
     archs: Optional[Set[str]] = None
     note = ""
     is_steam_shortcut = False
+    unreferenced_macos_helpers: List[str] = []
 
-    # Fallback if Info.plist is missing or malformed (e.g. Steam shortcut stubs)
-    if exe_path is None or not exe_path.exists():
+    # Fallback ONLY when Info.plist did not declare a CFBundleExecutable (e.g. Steam shortcut stubs)
+    if not exe_name and not declared_exe_invalid:
         macos_dir = target_bundle / "Contents" / "MacOS"
         if macos_dir.is_dir():
             try:
@@ -199,12 +272,12 @@ def inspect_app_bundle(app_path: Path) -> Dict[str, Any]:
             except OSError:
                 scan_warning(macos_dir, "Cannot inspect bundle contents")
 
-    if exe_path and exe_path.is_file():
+    if not declared_exe_invalid and exe_path and exe_path.is_file():
         archs = inspect_macho_archs(exe_path)
         if archs is None:
             try:
                 with exe_path.open(errors="ignore") as launcher:
-                    snippet = launcher.read(1024)
+                    snippet = launcher.read(8192)
             except OSError:
                 scan_warning(exe_path, "Cannot inspect bundle contents")
                 snippet = ""
@@ -214,16 +287,28 @@ def inspect_app_bundle(app_path: Path) -> Dict[str, Any]:
             else:
                 note = "launcher script"
                 macos_dir = target_bundle / "Contents" / "MacOS"
+                referenced_archs: Optional[Set[str]] = None
+                referenced_name = ""
                 if macos_dir.is_dir():
-                    for candidate in macos_dir.iterdir():
-                        if candidate == exe_path or not candidate.is_file():
-                            continue
-                        c_archs = inspect_macho_archs(candidate)
-                        if c_archs:
-                            archs = c_archs
-                            note = f"script -> {candidate.name}"
-                            break
-                if archs is None and snippet.startswith("#!"):
+                    try:
+                        for candidate in sorted(macos_dir.iterdir(), key=lambda p: p.name.lower()):
+                            if candidate == exe_path or not candidate.is_file():
+                                continue
+                            c_archs = inspect_macho_archs(candidate)
+                            if not c_archs:
+                                continue
+                            # Only promote a sibling binary if the launcher script actually references it.
+                            if candidate.name in snippet and referenced_archs is None:
+                                referenced_archs = c_archs
+                                referenced_name = candidate.name
+                            elif is_intel_problem(classify_archs(c_archs)):
+                                unreferenced_macos_helpers.append(f"MacOS/{candidate.name}")
+                    except OSError:
+                        scan_warning(macos_dir, "Cannot inspect bundle contents")
+                if referenced_archs is not None:
+                    archs = referenced_archs
+                    note = f"script -> {referenced_name}"
+                elif snippet.startswith("#!"):
                     first_line = snippet.splitlines()[0]
                     parts = first_line[2:].strip().split()
                     if parts:
@@ -247,38 +332,50 @@ def inspect_app_bundle(app_path: Path) -> Dict[str, Any]:
         and str(arch_priority[0]) == "x86_64"
     )
 
-    # Check embedded LoginItems & Helpers inside Universal/Apple Silicon apps
-    embedded_intel: List[str] = []
+    # Check embedded LoginItems, Helpers, XPCServices & Frameworks inside native apps
+    embedded_intel: List[str] = list(unreferenced_macos_helpers)
     if status in ("universal", "apple_silicon") and not is_ios_wrapped:
-        for cdir in (
-            target_bundle / "Contents" / "Library" / "LoginItems",
-            target_bundle / "Contents" / "Helpers",
-        ):
+        seen_helper_ids: Set[Tuple[int, int]] = set()
+        helper_dirs = (
+            (target_bundle / "Contents" / "Library" / "LoginItems", True),
+            (target_bundle / "Contents" / "Helpers", True),
+            (target_bundle / "Contents" / "XPCServices", True),
+            (target_bundle / "Contents" / "Frameworks", False),
+        )
+        for cdir, check_plain_files in helper_dirs:
             if not cdir.is_dir():
                 continue
             try:
-                for item in cdir.iterdir():
-                    if item.suffix == ".app" and item.is_dir():
-                        sub = read_plist(item / "Contents" / "Info.plist") or {}
-                        sub_exe = sub.get("CFBundleExecutable")
-                        if sub_exe:
-                            s_archs = inspect_macho_archs(
-                                item / "Contents" / "MacOS" / str(sub_exe)
-                            )
-                            if is_intel_problem(classify_archs(s_archs)):
-                                embedded_intel.append(f"{cdir.name}/{item.name}")
-                    elif item.is_file():
-                        s_archs = inspect_macho_archs(item)
-                        if is_intel_problem(classify_archs(s_archs)):
+                for item in sorted(cdir.iterdir(), key=lambda p: p.name.lower()):
+                    if item.name.startswith("."):
+                        continue
+                    suffix = item.suffix.lower()
+                    if suffix in (".app", ".xpc", ".framework") and item.is_dir():
+                        sub_status, fid = _inspect_embedded_bundle(target_bundle, item)
+                        if fid is not None and fid in seen_helper_ids:
+                            continue
+                        if fid is not None:
+                            seen_helper_ids.add(fid)
+                        if is_intel_problem(sub_status):
+                            embedded_intel.append(f"{cdir.name}/{item.name}")
+                    elif check_plain_files and item.is_file():
+                        sub_status, fid = _inspect_embedded_bundle(target_bundle, item)
+                        if fid is not None and fid in seen_helper_ids:
+                            continue
+                        if fid is not None:
+                            seen_helper_ids.add(fid)
+                        if is_intel_problem(sub_status):
                             embedded_intel.append(f"{cdir.name}/{item.name}")
             except OSError:
                 scan_warning(cdir, "Cannot inspect bundle contents")
 
     is_game = "games" in category.lower()
+    fid = fs_identity(app_path)
 
     return {
         "name": str(name),
         "path": str(app_path),
+        "fs_id": list(fid) if fid is not None else None,
         "bundle_id": bundle_id,
         "version": version,
         "status": status,
@@ -335,10 +432,26 @@ def _inspect_app(path: Path) -> Optional[dict]:
         return None
 
 
+def _is_archive_or_conda_parent(parent: Path) -> bool:
+    name = parent.name
+    return (
+        name in ("anaconda2", "anaconda3")
+        or name.startswith(("miniconda", "miniforge", "mambaforge"))
+        or "Previously Relocated Items" in name
+    )
+
+
 def audit_applications(include_system_profiler: bool = True) -> Dict[str, Any]:
     primary_roots = [Path("/Applications"), Path.home() / "Applications"]
     primary_apps = [app for p in find_app_bundles(primary_roots, max_depth=3) if (app := _inspect_app(p))]
-    seen_real: Set[str] = {str(Path(a["path"]).resolve()) for a in primary_apps}
+    seen_real: Set[str] = set()
+    seen_ids: Set[Tuple[int, int]] = set()
+    for a in primary_apps:
+        rp = Path(a["path"]).resolve()
+        seen_real.add(str(rp))
+        fid = fs_identity(rp)
+        if fid is not None:
+            seen_ids.add(fid)
 
     # Scan Steam library separately (Apple plans limited Rosetta retention for legacy games)
     steam_common = Path.home() / "Library/Application Support/Steam/steamapps/common"
@@ -351,7 +464,11 @@ def audit_applications(include_system_profiler: bool = True) -> Dict[str, Any]:
                 continue
             info["is_game"] = True
             steam_games.append(info)
-            seen_real.add(str(app_path.resolve()))
+            rp = app_path.resolve()
+            seen_real.add(str(rp))
+            fid = fs_identity(rp)
+            if fid is not None:
+                seen_ids.add(fid)
 
     other_intel_apps: List[Dict[str, Any]] = []
     support_intel_apps: List[Dict[str, Any]] = []
@@ -366,11 +483,13 @@ def audit_applications(include_system_profiler: bool = True) -> Dict[str, Any]:
 
     for p in extra_candidates:
         try:
-            real = str(p.resolve())
+            rp = p.resolve()
+            real = str(rp)
         except (OSError, RuntimeError):
             scan_warning(p, "Cannot resolve bundle")
             continue
-        if real in seen_real:
+        fid = fs_identity(rp)
+        if real in seen_real or (fid is not None and fid in seen_ids):
             continue
         if real.startswith("/usr/local/Cellar/"):
             continue
@@ -378,14 +497,11 @@ def audit_applications(include_system_profiler: bool = True) -> Dict[str, Any]:
         if info is None or not is_intel_problem(info["status"]):
             continue
         seen_real.add(real)
+        if fid is not None:
+            seen_ids.add(fid)
 
         p_str = str(p)
-        if (
-            "Previously Relocated Items" in p_str
-            or "/anaconda2/" in p_str
-            or "/anaconda3/" in p_str
-            or "/miniconda" in p_str
-        ):
+        if any(_is_archive_or_conda_parent(parent) for parent in p.parents):
             leftover_intel_apps.append(info)
         elif "/Library/Application Support/" in p_str:
             support_intel_apps.append(info)
@@ -560,6 +676,83 @@ def audit_running_rosetta() -> List[Dict[str, Any]]:
 # 4. LaunchAgents & LaunchDaemons
 # ---------------------------------------------------------------------------
 
+def _parse_launch_targets(prog: Any, args: List[Any], plist_path: Path) -> List[Tuple[str, Optional[str]]]:
+    """Statically unwrap env/arch/open/shell wrappers without executing or leaking env values."""
+    argv: List[str] = []
+    if prog:
+        argv = [str(prog)] + [str(a) for a in args[1:]]
+    elif args:
+        argv = [str(a) for a in args]
+    if not argv:
+        return []
+
+    results: List[Tuple[str, Optional[str]]] = []
+    forced_arch: Optional[str] = None
+    idx = 0
+    # Unwrap chained /usr/bin/env and /usr/bin/arch invocations statically.
+    for _ in range(8):
+        if idx >= len(argv):
+            break
+        cmd_name = Path(argv[idx]).name
+        if cmd_name == "env":
+            idx += 1
+            while idx < len(argv):
+                tok = argv[idx]
+                if tok == "--":
+                    idx += 1
+                    break
+                if tok in ("-u", "-C", "-P", "-S"):
+                    idx += 2
+                    continue
+                if tok.startswith("-"):
+                    idx += 1
+                    continue
+                if "=" in tok and not tok.startswith("/"):
+                    # Never record environment variable values (may contain secrets).
+                    idx += 1
+                    continue
+                break
+            continue
+        if cmd_name == "arch":
+            idx += 1
+            while idx < len(argv):
+                tok = argv[idx]
+                if tok == "--":
+                    idx += 1
+                    break
+                if tok in ("-x86_64", "-x86_64h", "-i386", "-arm64", "-arm64e", "-ppc", "-ppc64"):
+                    forced_arch = tok.lstrip("-")
+                    idx += 1
+                    continue
+                if tok == "-arch" and idx + 1 < len(argv):
+                    forced_arch = argv[idx + 1]
+                    idx += 2
+                    continue
+                if tok in ("-e", "-d"):
+                    idx += 2
+                    continue
+                if tok.startswith("-"):
+                    idx += 1
+                    continue
+                break
+            continue
+        break
+
+    if idx < len(argv):
+        primary = argv[idx]
+        if primary.startswith("/"):
+            results.append((primary, forced_arch))
+        elif forced_arch or idx > 0:
+            scan_warning(plist_path, "Launch item wrapper targets an unresolved relative command")
+        if Path(primary).name in ("open", "sh", "bash", "zsh") and idx + 1 < len(argv):
+            for a in argv[idx + 1:]:
+                if a.startswith("/") and Path(a).exists():
+                    results.append((a, forced_arch))
+    elif forced_arch:
+        scan_warning(plist_path, "Launch item wrapper has no target executable")
+    return results
+
+
 def audit_launch_items() -> List[Dict[str, Any]]:
     dirs = [
         ("User LaunchAgent", Path.home() / "Library/LaunchAgents"),
@@ -586,22 +779,13 @@ def audit_launch_items() -> List[Dict[str, Any]]:
             if not isinstance(args, list):
                 scan_warning(plist_path, "Malformed ProgramArguments")
                 continue
-            target = str(prog) if prog else (str(args[0]) if args else "")
-            if not target:
-                continue
 
-            candidates = [target]
-            if Path(target).name in ("open", "sh", "bash", "zsh") and len(args) > 1:
-                for a in args[1:]:
-                    a_str = str(a)
-                    if a_str.startswith("/") and Path(a_str).exists():
-                        candidates.append(a_str)
-
-            for cand in candidates:
+            candidates = _parse_launch_targets(prog, args, plist_path)
+            for cand, forced_arch in candidates:
                 cpath = Path(cand)
                 if not cpath.exists():
                     continue
-                if cpath.suffix == ".app" and cpath.is_dir():
+                if cpath.suffix.lower() == ".app" and cpath.is_dir():
                     app_info = _inspect_app(cpath)
                     if not app_info:
                         scan_warning(plist_path, "Could not inspect target application")
@@ -613,6 +797,12 @@ def audit_launch_items() -> List[Dict[str, Any]]:
                     status = classify_archs(archs_set)
                     archs = sorted(archs_set) if archs_set else []
 
+                if forced_arch in ("x86_64", "x86_64h", "i386", "ppc", "ppc64"):
+                    if status == "universal" or is_intel_problem(status):
+                        status = "intel_only"
+                elif forced_arch in ("arm64", "arm64e") and status == "universal":
+                    continue
+
                 if is_intel_problem(status):
                     findings.append({
                         "scope": scope,
@@ -621,6 +811,7 @@ def audit_launch_items() -> List[Dict[str, Any]]:
                         "executable": cand,
                         "status": status,
                         "archs": archs,
+                        "forced_arch": forced_arch or "",
                         "disabled": disabled,
                     })
                     break
@@ -797,9 +988,14 @@ def audit_plugins_and_drivers() -> Dict[str, List[Dict[str, Any]]]:
 
 def intel_path_references(line: str) -> List[str]:
     """Show locations and path fragments only, never arbitrary startup file contents."""
-    if line.lstrip().startswith("#") or not re.search(r"\b(?:PATH|path)\s*(?:\+?=)", line):
+    if line.lstrip().startswith("#"):
         return []
-    return re.findall(r"/usr/local/(?:opt/[\w@.+-]+(?:/(?:s?bin))?|s?bin)\b", line)
+    refs: List[str] = []
+    if re.search(r"\b(?:PATH|path)\s*(?:\+?=)", line):
+        refs.extend(re.findall(r"/usr/local/(?:opt/[\w@.+-]+(?:/(?:s?bin))?|s?bin)\b", line))
+    if re.search(r"/usr/local/bin/brew\b[^\n#]*\bshellenv\b", line):
+        refs.append("/usr/local/bin/brew shellenv")
+    return refs
 
 
 def _detect_opt_formulae_in_env_and_rc(shell_files: List[Path]) -> List[str]:
@@ -870,18 +1066,24 @@ def audit_homebrew() -> Dict[str, Any]:
             except OSError:
                 mark_incomplete()
 
-    if intel_brew.exists():
-        cellar = Path("/usr/local/Cellar")
-        is_intel_cellar = False
-        if cellar.is_dir():
-            formulae = sorted(
-                p.name for p in cellar.iterdir()
-                if p.is_dir() and not p.name.startswith(".")
-            )
-            result["intel_formulae"] = formulae
-            result["intel_formula_count"] = len(formulae)
-            usr_local_bin = Path("/usr/local/bin")
-            checked = 0
+    def _has_intel_brew_binaries(brew_repo: Path, cellar_dir: Path) -> bool:
+        # 1. Check Homebrew's own vendored portable-ruby (x86_64 on Intel Homebrew installs)
+        vendor_ruby_root = brew_repo / "Library/Homebrew/vendor/portable-ruby"
+        if vendor_ruby_root.is_dir():
+            for cand in [vendor_ruby_root / "current/bin/ruby"]:
+                if cand.is_file() and is_intel_problem(classify_archs(inspect_macho_archs(cand))):
+                    return True
+            try:
+                for sub in sorted(vendor_ruby_root.iterdir()):
+                    cand = sub / "bin/ruby"
+                    if cand.is_file() and is_intel_problem(classify_archs(inspect_macho_archs(cand))):
+                        return True
+            except OSError:
+                pass
+        # 2. Check /usr/local/bin symlinks pointing into Cellar
+        usr_local_bin = Path("/usr/local/bin")
+        checked = 0
+        if usr_local_bin.is_dir():
             try:
                 for item in usr_local_bin.iterdir():
                     if item.is_symlink():
@@ -895,26 +1097,78 @@ def audit_homebrew() -> Dict[str, Any]:
                             if a:
                                 checked += 1
                                 if is_intel_problem(classify_archs(a)):
-                                    is_intel_cellar = True
-                                    break
+                                    return True
                                 if checked >= 15:
                                     break
             except OSError:
                 mark_incomplete()
+        # 3. Check Cellar keg binaries directly (catches keg-only formulae not linked in /usr/local/bin)
+        if cellar_dir.is_dir():
+            keg_checked = 0
+            try:
+                for pkg_dir in sorted(cellar_dir.iterdir()):
+                    if not pkg_dir.is_dir() or pkg_dir.name.startswith("."):
+                        continue
+                    for ver_dir in sorted(pkg_dir.iterdir()):
+                        bin_sub = ver_dir / "bin"
+                        if not bin_sub.is_dir():
+                            continue
+                        for b in sorted(bin_sub.iterdir()):
+                            if not b.is_file():
+                                continue
+                            a = inspect_macho_archs(b)
+                            if a:
+                                keg_checked += 1
+                                if is_intel_problem(classify_archs(a)):
+                                    return True
+                                if keg_checked >= 15:
+                                    return False
+            except OSError:
+                pass
+        return False
+
+    intel_repo = Path("/usr/local/Homebrew")
+    intel_cellar = Path("/usr/local/Cellar")
+    intel_caskroom = Path("/usr/local/Caskroom")
+
+    if intel_brew.exists():
+        is_intel_cellar = False
+        if intel_cellar.is_dir():
+            formulae = sorted(
+                p.name for p in intel_cellar.iterdir()
+                if p.is_dir() and not p.name.startswith(".")
+            )
+            result["intel_formulae"] = formulae
+            result["intel_formula_count"] = len(formulae)
+        is_intel_cellar = _has_intel_brew_binaries(intel_repo, intel_cellar)
         if not is_intel_cellar:
             rc, cfg, _ = run_cmd([str(intel_brew), "config"], timeout=8)
             if rc:
                 mark_incomplete()
-            if rc == 0 and ("-x86_64" in cfg or "Rosetta 2: true" in cfg):
-                is_intel_cellar = True
+            if rc == 0:
+                if "-x86_64" in cfg or "Rosetta 2: true" in cfg:
+                    is_intel_cellar = True
+                else:
+                    # On Apple Silicon, invoking /usr/local/bin/brew config natively prints
+                    # macOS: ...-arm64 and Rosetta 2: false even for an Intel /usr/local install.
+                    m_ruby = re.search(r"^Homebrew Ruby:.*=>\s*(\S+)", cfg, re.MULTILINE)
+                    if m_ruby and is_intel_problem(classify_archs(inspect_macho_archs(Path(m_ruby.group(1))))):
+                        is_intel_cellar = True
+                    elif (
+                        "HOMEBREW_PREFIX: /usr/local" in cfg
+                        and platform.machine() == "arm64"
+                        and (intel_caskroom.is_dir() and any(
+                            p.is_dir() and not p.name.startswith(".") for p in intel_caskroom.iterdir()
+                        ) or result["intel_formula_count"] > 0)
+                    ):
+                        is_intel_cellar = True
 
         result["intel_brew_present"] = is_intel_cellar
 
         if is_intel_cellar:
-            caskroom = Path("/usr/local/Caskroom")
-            if caskroom.is_dir():
+            if intel_caskroom.is_dir():
                 casks = sorted(
-                    p.name for p in caskroom.iterdir()
+                    p.name for p in intel_caskroom.iterdir()
                     if p.is_dir() and not p.name.startswith(".")
                 )
                 result["intel_casks"] = casks
@@ -971,6 +1225,29 @@ def audit_homebrew() -> Dict[str, Any]:
                 mark_incomplete()
                 scan_warning(intel_brew, str(exc))
             result["intel_data_dirs"] = _detect_intel_data_dirs()
+    else:
+        # Entry point (/usr/local/bin/brew) is missing or dangling — check whether
+        # populated Intel Homebrew directories remain from an interrupted retirement.
+        remnant_formulae = (
+            sorted(p.name for p in intel_cellar.iterdir() if p.is_dir() and not p.name.startswith("."))
+            if intel_cellar.is_dir() else []
+        )
+        remnant_casks = (
+            sorted(p.name for p in intel_caskroom.iterdir() if p.is_dir() and not p.name.startswith("."))
+            if intel_caskroom.is_dir() else []
+        )
+        has_repo = intel_repo.is_dir() and ((intel_repo / "bin/brew").exists() or any(intel_repo.iterdir()))
+        if has_repo or remnant_formulae or remnant_casks:
+            result["intel_formulae"] = remnant_formulae
+            result["intel_formula_count"] = len(remnant_formulae)
+            result["intel_casks"] = remnant_casks
+            result["intel_cask_count"] = len(remnant_casks)
+            result["intel_data_dirs"] = _detect_intel_data_dirs()
+            mark_incomplete()
+            scan_warning(
+                intel_brew,
+                "Intel Homebrew entry point is missing or dangling while Homebrew directories remain",
+            )
 
     # Check MacPorts (/opt/local/bin/port)
     macports_tclsh = Path("/opt/local/libexec/macports/bin/tclsh8.6")
@@ -1015,8 +1292,7 @@ def audit_cli_and_runtimes(intel_brew_present: bool) -> Dict[str, Any]:
                 seen_dirs.add(real)
                 bin_dirs.append(d)
 
-    standalone_intel: List[Dict[str, Any]] = []
-    seen_bins: Set[str] = set()
+    standalone_by_real: Dict[str, Tuple[bool, Dict[str, Any]]] = {}
     brew_cellar_intel_count = 0
 
     for d in bin_dirs:
@@ -1038,24 +1314,33 @@ def audit_cli_and_runtimes(intel_brew_present: bool) -> Dict[str, Any]:
                     if is_intel_problem(classify_archs(a)):
                         brew_cellar_intel_count += 1
                     continue
-                if real_str in seen_bins:
-                    continue
+                is_link = entry.is_symlink()
+                existing = standalone_by_real.get(real_str)
+                if existing is not None:
+                    # Prefer recording the real non-symlink file over an earlier symlink alias
+                    # when both reside in scanned bin directories.
+                    if not existing[0] or is_link:
+                        continue
                 a = inspect_macho_archs(real)
                 status = classify_archs(a)
                 if is_intel_problem(status):
-                    seen_bins.add(real_str)
-                    standalone_intel.append({
-                        "name": entry.name,
-                        "path": str(entry),
-                        "resolved": real_str if real_str != str(entry) else "",
-                        "file_version": file_version(real),
-                        "status": status,
-                        "archs": sorted(a) if a else [],
-                        "mtime_year": mtime_year(real),
-                    })
+                    standalone_by_real[real_str] = (
+                        is_link,
+                        {
+                            "name": entry.name,
+                            "path": str(entry),
+                            "resolved": real_str if real_str != str(entry) else "",
+                            "file_version": file_version(real),
+                            "status": status,
+                            "archs": sorted(a) if a else [],
+                            "mtime_year": mtime_year(real),
+                        },
+                    )
             except (OSError, RuntimeError):
                 scan_warning(entry, "Cannot inspect command")
                 continue
+
+    standalone_intel: List[Dict[str, Any]] = [rec for _, rec in standalone_by_real.values()]
 
     runtime_checks: List[Tuple[str, Path]] = [
         ("Anaconda 2 (~/anaconda2)", home / "anaconda2/bin/python"),
@@ -1347,9 +1632,9 @@ def _extract_blocker_sets(report: Dict[str, Any]) -> Dict[str, Set[str]]:
     launch = {x["plist"] for x in report.get("launch_items", []) if not x.get("disabled")}
     plugins = {
         it["path"]
-        for items in report.get("plugins_and_drivers", {}).values()
+        for cat, items in report.get("plugins_and_drivers", {}).items()
+        if cat != "Kernel Extensions (Legacy)"
         for it in items
-        if not it.get("likely_obsolete")
     }
     cli_block = report.get("cli_and_runtimes", {})
     standalone_cli = {b["path"] for b in cli_block.get("standalone_intel_bins", [])}
@@ -1439,6 +1724,19 @@ def diff_reports(baseline: Dict[str, Any], current: Dict[str, Any]) -> Dict[str,
                         affected.add(item)
         return affected
 
+    def _app_fs_ids(report: Dict[str, Any]) -> Dict[str, Tuple[int, int]]:
+        mapping: Dict[str, Tuple[int, int]] = {}
+        apps_b = report.get("applications", {})
+        for group_key in ("primary_apps", "other_intel_apps", "support_intel_apps", "leftover_intel_apps"):
+            for app in apps_b.get(group_key, []):
+                fid = app.get("fs_id")
+                if isinstance(fid, list) and len(fid) == 2:
+                    mapping[normalize_path(app["path"])] = (int(fid[0]), int(fid[1]))
+        return mapping
+
+    before_fs_ids = _app_fs_ids(baseline)
+    after_fs_ids = _app_fs_ids(current)
+
     for cat in before:
         # Legacy snapshots did not record coverage. Never infer full coverage
         # when comparing one to a new scan.
@@ -1454,13 +1752,34 @@ def diff_reports(baseline: Dict[str, Any], current: Dict[str, Any]) -> Dict[str,
             continue
         b_set = normalize(before[cat])
         a_set = normalize(after[cat])
-        missed = (uncertain(cat, b_set - a_set, current, baseline)
-                  | uncertain(cat, a_set - b_set, baseline, current))
+        # Reconcile case-only renames on case-insensitive volumes via fs_id (same device & inode).
+        case_alias_matched_b: Set[str] = set()
+        case_alias_matched_a: Set[str] = set()
+        if cat in ("Intel Apps (/Applications)", "Intel Apps (Outside /Applications)",
+                   "Intel Support Helpers", "Archived or Runtime Apps"):
+            after_by_fid: Dict[Tuple[int, int], List[str]] = defaultdict(list)
+            for ap in a_set - b_set:
+                fid = after_fs_ids.get(ap)
+                if fid is not None:
+                    after_by_fid[fid].append(ap)
+            for bp in b_set - a_set:
+                fid = before_fs_ids.get(bp)
+                if fid is None or fid not in after_by_fid:
+                    continue
+                bp_path = Path(bp)
+                for ap in after_by_fid[fid]:
+                    ap_path = Path(ap)
+                    if ap_path.parent == bp_path.parent and ap_path.name.casefold() == bp_path.name.casefold():
+                        case_alias_matched_b.add(bp)
+                        case_alias_matched_a.add(ap)
+                        break
+        missed = (uncertain(cat, b_set - a_set - case_alias_matched_b, current, baseline)
+                  | uncertain(cat, a_set - b_set - case_alias_matched_a, baseline, current))
         if missed:
             unknown_items[cat] = sorted(missed)
-        resolved = sorted(b_set - a_set - missed)
-        remaining = sorted(b_set & a_set)
-        added = sorted(a_set - b_set - missed)
+        resolved = sorted(b_set - a_set - case_alias_matched_b - missed)
+        remaining = sorted((b_set & a_set) | case_alias_matched_a)
+        added = sorted(a_set - b_set - case_alias_matched_a - missed)
         total_resolved += len(resolved)
         total_remaining += len(remaining)
         total_new += len(added)

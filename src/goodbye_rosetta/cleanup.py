@@ -20,7 +20,7 @@ from .quarantine import (
     format_bytes,
 )
 from .report import Colors
-from .utils import file_version
+from .utils import dirent_key, file_version
 
 FORBIDDEN_PATHS = {
     "/", "/Applications", "/Library", "/System", "/Users", "/Users/Shared",
@@ -29,13 +29,21 @@ FORBIDDEN_PATHS = {
 LARGE_HASH_NOTICE_BYTES = 256 * 1024 * 1024  # Show stderr progress before hashing trees >= 256 MiB
 
 
-def _archive_root(path: Path) -> Path:
-    for parent in path.parents:
-        if (parent.name in ("anaconda2", "anaconda3")
-                or parent.name.startswith("miniconda")
-                or "Previously Relocated Items" in parent.name):
-            return parent
-    return path.parent
+def _relocated_archive_root(path: Path) -> Optional[Path]:
+    """Return an enclosing Previously Relocated Items archive root only when confirmed.
+
+    Never expands a live Conda installation or an arbitrary parent directory.
+    """
+    parents = list(path.parents)
+    for idx, parent in enumerate(parents):
+        if "Previously Relocated Items" in parent.name:
+            # If the relocated items folder contains an archived runtime subdir (e.g.
+            # Previously Relocated Items/Security/anaconda3), target that archived subdir.
+            for child in reversed(parents[:idx]):
+                if child.name in ("anaconda2", "anaconda3") or child.name.startswith(("miniconda", "miniforge", "mambaforge")):
+                    return child
+            return None
+    return None
 
 
 def _inspect_tree_for_user_quarantine(path: Path) -> Tuple[int, bool, str]:
@@ -156,6 +164,8 @@ def build_cleanup_plan(
     protected: List[Dict[str, Any]] = []
     covered_roots: List[Path] = []
     seen: Set[str] = set()
+    seen_dirents: Set[Tuple[int, int, int, int, str]] = set()
+    seen_dir_ids: Set[Tuple[int, int]] = set()
 
     def _already_covered(path: Path) -> bool:
         return any(root == path or root in path.parents for root in covered_roots)
@@ -187,9 +197,24 @@ def build_cleanup_plan(
             })
             return
         key = str(canon)
-        if key in seen or _already_covered(canon):
+        dkey = dirent_key(canon)
+        try:
+            st = canon.lstat()
+        except OSError:
+            return
+        dir_id = (st.st_dev, st.st_ino) if stat.S_ISDIR(st.st_mode) else None
+        if (
+            key in seen
+            or (dkey is not None and dkey in seen_dirents)
+            or (dir_id is not None and dir_id in seen_dir_ids)
+            or _already_covered(canon)
+        ):
             return
         seen.add(key)
+        if dkey is not None:
+            seen_dirents.add(dkey)
+        if dir_id is not None:
+            seen_dir_ids.add(dir_id)
 
         if _is_forbidden_target(canon, qroot):
             protected.append({
@@ -254,12 +279,20 @@ def build_cleanup_plan(
             mtime_year=rt.get("mtime_year"),
         )
 
-    # 2. Archived or runtime app folders (e.g. Previously Relocated Items/Security/anaconda3)
-    archive_groups: Dict[Path, List[dict]] = {}
+    # 2. Archived or runtime app folders.
+    #    - Bundles inside a confirmed Intel runtime (step 1) are already covered and deduplicated.
+    #    - Only expand to an enclosing folder under Previously Relocated Items; never expand
+    #      into a live (possibly native arm64) Conda installation or arbitrary parent directory.
+    relocated_groups: Dict[Path, List[dict]] = {}
+    standalone_leftovers: List[dict] = []
     for app in apps_block.get("leftover_intel_apps", []):
-        root = _archive_root(Path(app["path"]))
-        archive_groups.setdefault(root, []).append(app)
-    for root, items in sorted(archive_groups.items()):
+        app_path = Path(app["path"])
+        relocated = _relocated_archive_root(app_path)
+        if relocated is not None:
+            relocated_groups.setdefault(relocated, []).append(app)
+        else:
+            standalone_leftovers.append(app)
+    for root, items in sorted(relocated_groups.items()):
         years = [a.get("mtime_year") for a in items if a.get("mtime_year")]
         _add_candidate(
             str(root),
@@ -268,6 +301,15 @@ def build_cleanup_plan(
             reason=f"Contains {len(items)} Intel-only app bundle(s) inside an archive or legacy runtime.",
             warning="Archive folder — review contents before removing.",
             mtime_year=max(years) if years else None,
+        )
+    for app in standalone_leftovers:
+        _add_candidate(
+            app["path"],
+            category="Archived / Runtime Intel App",
+            name=app.get("name") or Path(app["path"]).stem,
+            reason="Intel-only app bundle inside a runtime or archive (only this bundle is offered).",
+            mtime_year=app.get("mtime_year"),
+            last_used=app.get("last_used", ""),
         )
 
     # 3. Intel-only desktop apps (/Applications, ~/Applications, and outside /Applications)

@@ -16,6 +16,7 @@ from typing import Any, Dict, List
 
 from .macho import is_intel_problem
 from .audit import embedded_helpers
+from .quarantine import fingerprint
 from .utils import valid_package
 
 # Known deprecated/superseded Homebrew formulae & casks (generic across Macs)
@@ -35,10 +36,16 @@ VENDOR_UPDATER_HINTS = {
 
 
 def _select_exclusions(requested, packages, flag):
+    pkg_set = set(packages)
     names = set()
     for name in requested:
-        matches = {p for p in packages if p == name or p.split("/")[-1] == name}
-        if not valid_package(name) or len(matches) != 1:
+        if not valid_package(name):
+            raise ValueError(f"Unknown or ambiguous {flag} {name!r}. Check the planned package names.")
+        if name in pkg_set:
+            names.add(name)
+            continue
+        matches = {p for p in packages if p.split("/")[-1] == name}
+        if len(matches) != 1:
             raise ValueError(f"Unknown or ambiguous {flag} {name!r}. Check the planned package names.")
         names.update(matches)
     return sorted(names)
@@ -112,8 +119,15 @@ def _optional_plugins(report: dict, preserve_rollback: bool) -> List[dict]:
             path = Path(item["path"])
             if (category != "Kernel Extensions (Legacy)" and item.get("likely_obsolete")
                     and library in path.parents and ".." not in path.parts):
+                sha256 = item.get("sha256")
+                if not sha256 and path.exists() and not path.is_symlink():
+                    try:
+                        sha256 = fingerprint(path)
+                    except (OSError, ValueError):
+                        sha256 = None
                 items.append({
                     "path": str(path), "requires_sudo": False, "file_version": item.get("file_version"),
+                    "sha256": sha256,
                     "reason": f"{category}, modified {item.get('mtime_year')}. Confirm it is no longer needed.",
                     "action": "Move to rollback quarantine" if preserve_rollback else "Move to macOS Trash",
                 })

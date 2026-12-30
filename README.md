@@ -12,7 +12,7 @@ Apple is phasing out general-purpose **Rosetta 2** support in **macOS 28** (with
 
 **Goodbye Rosetta** gives you a Terraform-style **`plan` → `apply` → `cleanup` → `rollback` → `verify`** workflow with **zero third-party dependencies** (runs on Apple's built-in `/usr/bin/python3`) and **rollback quarantine enabled by default**.
 
-> **Tested on real Apple Silicon hardware:** Beyond **104 isolated unit/fault-injection tests** and **16 offline lab tests**, Goodbye Rosetta passed a **17-stage live hardware integration suite on a cloud-hosted Apple M1 Mac mini (AWS EC2 `mac2.metal`, macOS 26.7.4)** — and was dogfooded end-to-end on an Apple M4 Pro Mac migrating 137 Intel Homebrew formulae, 20,911 symlinks, and 21+ GB of legacy Intel runtimes.
+> **Tested on real Apple Silicon hardware:** Beyond **131 isolated unit/fault-injection tests** and **16 offline lab tests**, Goodbye Rosetta passed a **17-stage live hardware integration suite on a cloud-hosted Apple M1 Mac mini (AWS EC2 `mac2.metal`, macOS 26.7.4)** — and was dogfooded end-to-end on an Apple M4 Pro Mac migrating 137 Intel Homebrew formulae, 20,911 symlinks, and 21+ GB of legacy Intel runtimes.
 > See **[TESTING.md](TESTING.md)** for full test methods, live results, and the 4 real-world bugs caught during testing.
 
 ---
@@ -215,7 +215,7 @@ Compares Intel blockers against your baseline while flagging any scanner coverag
 
 We didn't want to trust mocked unit tests with people's `/usr/local` or shell configs, so we built a disposable AWS EC2 Mac testing harness and tested the full lifecycle on a real **Apple M1 Mac mini (`mac2.metal`, macOS 26.7.4)**:
 
-- **104 / 104** local unit & fault-injection tests passing (also automated on `macos-latest` via GitHub Actions)
+- **131 / 131** local unit & fault-injection tests passing (also automated on `macos-latest` via GitHub Actions)
 - **17 / 17** live hardware integration stages passing on AWS EC2 Apple M1 Mac mini (126s end-to-end)
 - **4 real-world production bugs** caught and fixed across live cloud testing & real-Mac dogfooding (root-owned `/usr/local` quarantine/rollback, Homebrew 5.x `--describe` removal, `NOPASSWD` sudo preflight, and Homebrew 5.x interactive Ask mode / `Ctrl+C` handling)
 
@@ -227,7 +227,7 @@ Read the full breakdown, stage-by-stage results, safety boundaries, and reproduc
 
 This project was authored with AI coding tools under human direction and review. Because a migration utility touches `/usr/local`, shell startup files, and developer toolchains, it was validated rigorously beyond mocked unit tests:
 
-- **Live cloud hardware testing:** Every migration, rollback, conflict-recovery, and cleanup workflow was tested end-to-end on a real **Apple M1 Mac mini** (AWS EC2 `mac2.metal`, macOS 26.7.4) throughout development (17/17 stages passing, alongside 104 automated unit/fault-injection tests).
+- **Live cloud hardware testing:** Every migration, rollback, conflict-recovery, and cleanup workflow was tested end-to-end on a real **Apple M1 Mac mini** (AWS EC2 `mac2.metal`, macOS 26.7.4) throughout development (17/17 stages passing, alongside 131 automated unit/fault-injection tests).
 - **Real-world human validation:** The final build was validated interactively by a human on a **MacBook Pro (Apple M4 Pro)** via a real-world migration off Rosetta-dependent software (137 Intel Homebrew formulae, 20,911 symlinks, and 21+ GB of legacy runtimes and Intel leftovers).
 
 As with any system-level tool, always inspect `./goodbye-rosetta plan` and `./goodbye-rosetta apply --dry-run` first, keep independent backups of important databases and projects, and leave rollback quarantine enabled (the default) until you've verified your environment.
@@ -297,7 +297,7 @@ Run `./goodbye-rosetta rollback list` and restore sessions **newest first** (fir
 goodbye-rosetta/
 ├── goodbye-rosetta              # Zero-install launcher (Apple /usr/bin/python3)
 ├── src/goodbye_rosetta/         # Zero-dependency Python package (Mach-O, audit, plan, apply, cleanup, rollback)
-├── tests/                       # 104 isolated unit & fault-injection tests
+├── tests/                       # 131 isolated unit & fault-injection tests
 ├── integration-tests/           # 17-stage live macOS battery (disposable EC2 Mac guest)
 ├── infrastructure/aws-mac/      # Optional CDK watchdog & disposable AWS EC2 Mac harness
 ├── TESTING.md                   # Test methodology, live M1 Mac mini results & safety limits

@@ -15,11 +15,11 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from .quarantine import (
     DEFAULT_QUARANTINE_ROOT, SHELL_NAMES, VAGRANT_PATHS, QuarantineSession,
-    atomic_write, digest, ensure_sudo, fingerprint, new_session_id, shell_destination,
+    _snapshot_source, atomic_write, digest, ensure_sudo, fingerprint, new_session_id, shell_destination,
 )
 from .audit import intel_path_references
 from .utils import run_cmd, brew_packages, qualify_leaves, valid_package, file_version
@@ -270,12 +270,16 @@ class ApplyExecutor:
                         self.quarantine.record_step(sid, status)
                     self._info(f"{sid}: {'preview' if self.dry_run else status}")
         except (OSError, ValueError, RuntimeError, KeyboardInterrupt) as exc:
+            if self.quarantine and not self.dry_run:
+                self._cleanup_empty_or_metadata_session(interrupted=True)
             if self.services_touched:
                 self._warn(f"Check stopped services manually against {self.backup_dir / 'intel_services.txt'}.")
             self._err(f"Apply interrupted: {exc}. Review any recorded session before retrying.")
             return 1
 
         failed = any(r in (Result.FAILED, Result.BLOCKED) for r in self.results.values())
+        if self.quarantine and not self.dry_run:
+            self._cleanup_empty_or_metadata_session(interrupted=failed)
         if self.dry_run:
             self._info("Preview only. No results were verified.")
         elif failed:
@@ -287,11 +291,28 @@ class ApplyExecutor:
                                        for a in self.quarantine.manifest["actions"]):
                 self._ok("Verified the recorded files and saved the recovery journal.")
             self._ok("Finished selected steps. Review any skipped or manual items.")
-        if self.quarantine and not self.dry_run and self.quarantine.manifest["actions"]:
+        if self.quarantine and not self.dry_run and self.quarantine.manifest["actions"] and self.quarantine.session_dir.exists():
             self._info("Review recovery with: goodbye-rosetta rollback --dry-run "
                        f"--quarantine-dir {shlex.quote(str(self.quarantine.root))} "
                        f"--session {self.quarantine.session_id}")
         return int(failed)
+
+    def _cleanup_empty_or_metadata_session(self, *, interrupted: bool) -> None:
+        """Avoid leaving an empty or package-only session that masks rollback or blocks purge."""
+        if not self.quarantine or not self.quarantine.session_dir.exists():
+            return
+        actions = self.quarantine.manifest.get("actions", [])
+        has_file_ops = any(
+            a.get("type") in ("shell_file", "quarantined_path", "intel_homebrew_quarantined")
+            for a in actions
+        )
+        if not actions:
+            # Fully skipped/declined run (or interrupted before recording any action)
+            self.quarantine.discard_if_empty()
+        elif not has_file_ops and interrupted:
+            # Package-only history (arm_packages_installed / arm_homebrew_installed) has zero
+            # file moves or shell edits; finalize as active so rollback delete --all isn't wedged.
+            self.quarantine.finalize_metadata_only()
 
     def _command(self, cmd: List[str]) -> str:
         rc, out, err = run_cmd(cmd, timeout=90)
@@ -457,7 +478,66 @@ class ApplyExecutor:
                                "missing packages, or explicitly review --skip-formula / --skip-cask.")
         return Result.SUCCESS
 
-    def _shell_line(self, line: str, file: Path, number: int) -> str:
+    _INTEL_SHELLENV_RE = re.compile(
+        r'^(?P<indent>[ \t]*)eval[ \t]+(?P<q>"?)\$\(/usr/local/bin/brew[ \t]+shellenv'
+        r'(?P<sh>[ \t]+(?:zsh|bash|sh))?\)(?P=q)(?P<tail>[ \t]*(?:#.*)?)$',
+        re.ASCII,
+    )
+    _NATIVE_SHELLENV_RE = re.compile(
+        r'^[ \t]*eval[ \t]+(?P<q>"?)\$\(/opt/homebrew/bin/brew[ \t]+shellenv'
+        r'(?:[ \t]+(?:zsh|bash|sh))?\)(?P=q)[ \t]*(?:#.*)?$',
+        re.ASCII,
+    )
+
+    @staticmethod
+    def _strip_shell_comment(line: str) -> str:
+        in_sq = in_dq = escaped = False
+        for idx, ch in enumerate(line):
+            if escaped:
+                escaped = False
+                continue
+            if ch == "\\" and not in_sq:
+                escaped = True
+            elif ch == "'" and not in_dq:
+                in_sq = not in_sq
+            elif ch == '"' and not in_sq:
+                in_dq = not in_dq
+            elif ch == "#" and not in_sq and not in_dq:
+                return line[:idx]
+        return line
+
+    @classmethod
+    def _update_shell_depth(cls, line: str, depth: int) -> Tuple[int, int]:
+        """Return (depth_for_this_line, depth_after_this_line) for simple shell blocks."""
+        code = cls._strip_shell_comment(line).strip()
+        if not code:
+            return depth, depth
+        tokens = re.findall(r"(?:^|[;&|() \t])(if|case|for|while|until|elif|else|fi|esac|done)(?=$|[;&|() \t])", code)
+        opens = sum(1 for t in tokens if t in ("if", "case", "for", "while", "until"))
+        closes = sum(1 for t in tokens if t in ("fi", "esac", "done"))
+        if re.search(r"(?:^|[ \t;])\{[ \t]*$", code):
+            opens += 1
+        if re.search(r"^[ \t]*\}(?:[ \t;]|$)", code):
+            closes += 1
+        # Single-line guarded statements like `if ...; then ...; fi` or `[ -x ... ] && eval ...`
+        is_inline_guard = (
+            opens > 0
+            or bool(re.search(r"(&&|\|\|)", code))
+            or code.startswith(("elif ", "else", "then"))
+        )
+        effective_depth = depth + (1 if is_inline_guard and depth == 0 else 0)
+        new_depth = max(0, depth + opens - closes)
+        return effective_depth, new_depth
+
+    def _shell_line(self, line: str, file: Path, number: int, depth: int = 0) -> str:
+        m_env = self._INTEL_SHELLENV_RE.match(line.rstrip("\r\n"))
+        if m_env:
+            if depth == 0:
+                return line.replace("/usr/local/bin/brew", "/opt/homebrew/bin/brew", 1)
+            warning = f"Review {file}:{number} manually. Conditional Intel Homebrew guard references /usr/local/bin/brew shellenv."
+            self.path_warnings.append(warning)
+            self._warn(warning)
+            return line
         refs = intel_path_references(line)
         if not refs:
             return line
@@ -466,7 +546,7 @@ class ApplyExecutor:
             r'(?P<name>[A-Za-z0-9_][\w@.+-]*)/(?P<bin>s?bin)):\$(?:PATH|\{PATH\})(?P=quote)',
             line.strip(), re.ASCII)
         planned = {p.split("/")[-1] for p in self.expected_packages.get("--formula", [])}
-        if match and match["name"] in planned:
+        if match and match["name"] in planned and depth == 0:
             prefix = ARM_BREW.parent.parent
             dest = prefix / "opt" / match["name"] / match["bin"]
             cellar = prefix / "Cellar" / match["name"]
@@ -479,6 +559,8 @@ class ApplyExecutor:
         return line
 
     def _shell_state(self, path: Path) -> tuple:
+        if path.is_symlink() and not path.exists():
+            return ("dangling_symlink", os.readlink(path))
         dest = shell_destination(path)
         return dest, digest(dest.read_bytes()) if dest.exists() else None
 
@@ -486,27 +568,53 @@ class ApplyExecutor:
         self._verify_backups()
         self._verify_packages()
         native = 'eval "$(/opt/homebrew/bin/brew shellenv)"'
-        intel = 'eval "$(/usr/local/bin/brew shellenv)"'
         result = Result.SUCCESS
         for name in SHELL_NAMES:
             target = Path.home() / name
-            self.shell_updates[target] = self._shell_state(target)
-            dest, before = self.shell_updates[target]
+            if name != ".zprofile" and target.is_symlink() and not target.exists():
+                self.shell_updates[target] = self._shell_state(target)
+                self._warn(f"Skipping broken shell symlink: {target}")
+                continue
+            try:
+                state = self._shell_state(target)
+            except (OSError, ValueError) as exc:
+                if name not in (".zprofile", ".bash_profile") and target.is_file():
+                    try:
+                        raw_check = target.read_bytes()
+                    except OSError:
+                        raise exc
+                    if b"/usr/local" not in raw_check:
+                        self.shell_updates[target] = ("unmodified_protected", digest(raw_check))
+                        self._warn(f"Skipping unmodified shell file ({exc}): {target}")
+                        continue
+                raise
+            self.shell_updates[target] = state
+            dest, before = state
             if name != ".zprofile" and before is None:
                 continue
             original = dest.read_bytes() if dest.exists() else b""
-            lines = original.decode("utf-8").splitlines(keepends=True)
-            updated = "".join(
-                line.replace(intel, native) if line.strip() == intel else self._shell_line(line, target, n)
-                for n, line in enumerate(lines, 1))
-            if name in (".zprofile", ".bash_profile") and not any(
-                line.strip() == native for line in updated.splitlines()
-            ):
+            decoded = original.decode("utf-8", errors="surrogateescape")
+            lines = decoded.splitlines(keepends=True)
+            out_lines = []
+            has_top_level_native = False
+            depth = 0
+            for n, line in enumerate(lines, 1):
+                eff_depth, next_depth = self._update_shell_depth(line, depth)
+                new_line = self._shell_line(line, target, n, eff_depth)
+                if eff_depth == 0 and self._NATIVE_SHELLENV_RE.match(new_line.rstrip("\r\n")):
+                    has_top_level_native = True
+                out_lines.append(new_line)
+                depth = next_depth
+            updated = "".join(out_lines)
+            if name in (".zprofile", ".bash_profile") and not has_top_level_native:
                 updated += f"\n# Apple Silicon Homebrew\n{native}\n"
-            content = updated.encode()
+            content = updated.encode("utf-8", errors="surrogateescape")
             if content == original:
                 continue
-            for line in difflib.unified_diff(lines, updated.splitlines(keepends=True),
+            safe_old = [l.encode("utf-8", "surrogateescape").decode("utf-8", "replace") for l in lines]
+            safe_new = [l.encode("utf-8", "surrogateescape").decode("utf-8", "replace")
+                        for l in updated.splitlines(keepends=True)]
+            for line in difflib.unified_diff(safe_old, safe_new,
                                              fromfile=f"~/{name}", tofile=f"~/{name} (proposed)", n=0):
                 print(line.rstrip("\n"))
             if not self._confirm(f"Apply this change to ~/{name}?"):
@@ -557,6 +665,11 @@ class ApplyExecutor:
         if check_original() != original:
             raise RuntimeError("Vagrant changed during confirmation. Review manually.")
         if self.quarantine:
+            if not self.dry_run and any(
+                not os.access(p.parent, os.W_OK | os.X_OK) for p in (root, link)
+            ):
+                if ensure_sudo(self._run_interactive):
+                    raise RuntimeError("Could not acquire sudo before quarantining Intel Vagrant.")
             self.quarantine.quarantine_vagrant()
         else:
             for path in (link, root):
@@ -612,8 +725,11 @@ class ApplyExecutor:
         self._verify_backups()
         self._verify_packages()
         if not self.dry_run:
-            if not INTEL_BREW.is_file() or any(self._shell_state(p) != value
-                                               for p, value in self.shell_updates.items()):
+            if any(self._shell_state(p) != value for p, value in self.shell_updates.items()
+                   if value[0] != "unmodified_protected") or any(
+                p.is_file() and digest(p.read_bytes()) != value[1]
+                for p, value in self.shell_updates.items() if value[0] == "unmodified_protected"
+            ) or not INTEL_BREW.is_file():
                 raise RuntimeError("Intel Homebrew or shell state changed. Review before removal.")
             if any(not path.is_dir() or path.resolve() != expected for path, expected in self.opt_targets.items()):
                 raise RuntimeError("A native opt directory changed after shell review.")
@@ -670,7 +786,23 @@ class ApplyExecutor:
                 if (path.is_symlink() or path.resolve() != path
                         or item.get("file_version") != file_version(path)):
                     raise RuntimeError(f"Cleanup target changed since inspection: {path}")
-                if not self._remove_or_quarantine(path, False, item["reason"]):
+                expected_sha = item.get("sha256")
+                snapshot = None
+                if not self.dry_run:
+                    snapshot = _snapshot_source(path)
+                    if expected_sha and snapshot["sha256"] != expected_sha:
+                        raise RuntimeError(f"Cleanup target contents changed since inspection: {path}")
+                if self.quarantine is not None and not self.dry_run:
+                    ok = self.quarantine._quarantine(
+                        [path], "quarantined_path", item["reason"], False,
+                        snapshots={path: snapshot}, verify_before_move=True,
+                    )
+                    if ok:
+                        self._ok(f"Quarantined for rollback: {path}")
+                    else:
+                        self._err(f"Failed to quarantine: {path}")
+                        return Result.FAILED
+                elif not self._remove_or_quarantine(path, False, item["reason"]):
                     return Result.FAILED
                 result = Result.SUCCESS
         return result

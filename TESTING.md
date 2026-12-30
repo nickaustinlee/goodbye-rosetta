@@ -10,7 +10,7 @@ To earn high confidence before running `goodbye-rosetta apply` on any personal M
 
 | Test Layer | Environment | Scope | Result |
 | :--- | :--- | :--- | :--- |
-| **1. Core Unit & Fault-Injection Suite** | Local macOS + GitHub Actions (`macos-latest`) | 104 tests across `tests/` (Mach-O, planner, executor, cleanup, recovery, reporting) | **104 / 104 PASS** (<1s) |
+| **1. Core Unit & Fault-Injection Suite** | Local macOS + GitHub Actions (`macos-latest`) | 131 tests across `tests/` (Mach-O, planner, executor, cleanup, recovery, reporting, red-team regressions) | **131 / 131 PASS** (~1s) |
 | **2. Lab Safety & Watchdog Suite** | Offline local + CDK synthesis | 16 tests + CloudFormation template assertions (`infrastructure/aws-mac/`) | **16 / 16 PASS** (<1s) |
 | **3. Live Apple Silicon Hardware Battery** | Disposable **AWS EC2 Mac mini (`mac2.metal`, Apple M1, macOS 26.7.4 / Build `25G429`)** | 17 end-to-end stages exercising real Rosetta 2, Intel & ARM64 Homebrew, `sudo`, rollback, `P_TRANSLATED`, Vagrant, Git packfiles, DB warnings & guided `cleanup` | **17 / 17 PASS** |
 
@@ -31,7 +31,7 @@ Running on an actual cloud-hosted M1 Mac mini — followed by a full live dogfoo
 
 ---
 
-## Layer 1: Core Unit & Fault-Injection Suite (104 Tests)
+## Layer 1: Core Unit & Fault-Injection Suite (131 Tests)
 
 Run locally anytime in under a second (uses isolated temporary directories and never touches your Mac):
 
@@ -48,6 +48,7 @@ Run locally anytime in under a second (uses isolated temporary directories and n
 | [`tests/test_recovery.py`](tests/test_recovery.py) | Atomic v2 checksummed manifests, interruption recovery before/after each move, post-move tampering detection, corrupt-tree detection before restore, shell & path conflict preservation, lock contention (`flock`), interrupted purge resume, root-owned `/usr/local` scoped-sudo quarantine/rollback, and `--sudo-vagrant` child-only deletion |
 | [`tests/test_cleanup.py`](tests/test_cleanup.py) | Guided `cleanup` classification, nested archive deduplication, vendor protection (Adobe/Parallels/Steam/kexts), `--dry-run` invariance, zero-sudo quarantine → `rollback` → `rollback delete`, Finder-reveal routing for root-owned items, drift refusal, and forbidden-root/symlink guards |
 | [`tests/test_reporting.py`](tests/test_reporting.py) | Coverage-aware `verify` (`unknown` vs. `resolved`), narrow per-path permission warnings, vanished PIDs, renamed Homebrew aliases & orphaned untapped Cellar dirs, dynamic future DB dir discovery (`mysql@8.4`, `mariadb`, `postgresql@18+`), grouped archive views, and bundled-Python Bash launcher syntax/round-trip |
+| [`tests/test_redteam_regressions.py`](tests/test_redteam_regressions.py) | 27 adversarial red-team regression tests covering issues #2–#30 (archive scoping, case-insensitive aliases, resource forks, change-between-moves recovery, interrupted purge digests, shell guards & `shellenv` variants, LaunchAgent `env`/`arch`, `Frameworks`/`XPCServices` helpers, Homebrew remnants & symlink loops, and post-replacement `rollback delete`) |
 
 ---
 

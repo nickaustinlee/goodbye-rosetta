@@ -181,26 +181,37 @@ def cmd_rollback(args: argparse.Namespace) -> int:
 
     if action == "delete" and args.all:
         print(f"Found {len(sessions)} quarantine session(s) in {qroot}:")
+        deletable = []
+        blocked = []
         for s in sessions:
             ok, msg = purge_quarantine_session(Path(s["path"]), dry_run=True, root=qroot, expected=s["manifest"])
             print(msg)
-            if not ok:
-                return 1
+            if ok:
+                deletable.append(s)
+            else:
+                blocked.append(s)
         if args.dry_run:
-            return 0
+            return 1 if blocked else 0
+        if not deletable:
+            return 1
+        if blocked:
+            print(
+                f"\nNote: {len(blocked)} session(s) above cannot be auto-deleted (resolve with rollback or "
+                "pass --session explicitly)."
+            )
         try:
-            reply = input("\nPermanently delete ALL quarantine sessions above? [y/N]: ").strip().lower()
+            reply = input(f"\nPermanently delete the {len(deletable)} eligible quarantine session(s) above? [y/N]: ").strip().lower()
         except EOFError:
             reply = ""
         if reply not in ("y", "yes"):
             print("Aborted — quarantine kept intact.")
             return 0
-        rc = 0
-        for s in sessions:
+        rc = 1 if blocked else 0
+        for s in deletable:
             ok, msg = purge_quarantine_session(Path(s["path"]), dry_run=args.dry_run, root=qroot, expected=s["manifest"])
             print(" ", msg)
             if not ok:
-                return 1
+                rc = 1
         return rc
 
     # Pick specified session or newest session
@@ -218,6 +229,22 @@ def cmd_rollback(args: argparse.Namespace) -> int:
             return 1
     else:
         target = sessions[0]
+        if action == "restore":
+            def _has_file_ops(s_item: Dict[str, Any]) -> bool:
+                return any(
+                    a.get("type") in ("shell_file", "quarantined_path", "intel_homebrew_quarantined")
+                    for a in s_item["manifest"].get("actions", [])
+                )
+            if not _has_file_ops(target):
+                prior = next((s for s in sessions[1:] if _has_file_ops(s) and s["manifest"].get("state") != "restored"), None)
+                if prior is not None:
+                    print(
+                        f"Newest session {target['session_id']} has no recorded file/shell changes; "
+                        f"older actionable session {prior['session_id']} exists. "
+                        f"Choose explicitly with --session {prior['session_id']} (or --session {target['session_id']}).",
+                        file=sys.stderr,
+                    )
+                    return 1
 
     if action == "verify":
         print(f"Checking session {target['session_id']} ({target['manifest']['state']})")
