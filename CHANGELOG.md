@@ -1,11 +1,11 @@
 # Changelog
 
-All notable changes and bugfixes for **Goodbye Rosetta** (`goodbye-rosetta`, Silicon Migration Buddy), including findings from live macOS 26.7.4 EC2 Mac testing and real-Mac dogfooding.
+All notable changes and bugfixes for **Goodbye Rosetta** (`goodbye-rosetta`, Apple Silicon Migration Buddy), including findings from live macOS 26.7.4 EC2 Mac testing and real-Mac dogfooding.
 
 ## [0.1.0] - 2026-12-29
 
 ### Branding & Packaging
-- **Named Goodbye Rosetta (`goodbye-rosetta`, Silicon Migration Buddy):** Unified CLI launcher (`./goodbye-rosetta`), Python package (`src/goodbye_rosetta/`), quarantine root (`~/.goodbye-rosetta/quarantine/`), backup folders (`~/goodbye-rosetta-backup-<session>/`), `SECURITY.md`, GitHub issue templates, CI badge, and Apache License 2.0.
+- **Named Goodbye Rosetta (`goodbye-rosetta`, Apple Silicon Migration Buddy):** Unified CLI launcher (`./goodbye-rosetta`), Python package (`src/goodbye_rosetta/`), quarantine root (`~/.goodbye-rosetta/quarantine/`), backup folders (`~/goodbye-rosetta-backup-<session>/`), `SECURITY.md`, GitHub issue templates, CI badge, and Apache License 2.0.
 
 ### Security, Recovery & Red-Team Hardening (#1–#36, 139 core tests)
 - **Cleanup & archive scoping (#2, #10, #15):** Match Conda/archive roots only under exact `/Users/Shared/Previously Relocated Items` with independently confirmed non-native Conda layout (`conda-meta` + `bin/python` or `conda`), never expand into user folders (`Previously Relocated Items - Notes/miniconda-project`) or native `arm64` Conda installations, deduplicate case-insensitive volume aliases by filesystem identity (`dirent_key` / `(st_dev, st_ino)`), verify full SHA-256 trees before opening a cleanup rollback session (printing a `stderr` progress notice before hashing trees ≥256 MiB), protect existing paths reached through symlinked parents, and report failed Finder requests separately from successful reveals.

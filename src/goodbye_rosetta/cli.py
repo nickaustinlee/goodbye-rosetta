@@ -410,7 +410,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="goodbye-rosetta",
         description=(
-            "Goodbye Rosetta (Silicon Migration Buddy): assess a Mac's readiness for a "
+            "Goodbye Rosetta (Apple Silicon Migration Buddy): assess a Mac's readiness for a "
             "Rosetta-free Apple Silicon future and safely plan, apply, cleanup, rollback, and verify the migration."
         ),
     )

@@ -1,4 +1,4 @@
-# Goodbye Rosetta — Silicon Migration Buddy (`goodbye-rosetta`)
+# Goodbye Rosetta — Apple Silicon Migration Buddy (`goodbye-rosetta`)
 
 [![CI Tests](https://github.com/nickaustinlee/goodbye-rosetta/actions/workflows/tests.yml/badge.svg)](https://github.com/nickaustinlee/goodbye-rosetta/actions/workflows/tests.yml)
 [![macOS Apple Silicon](https://img.shields.io/badge/macOS-Apple%20Silicon%20(arm64)-000000?logo=apple&logoColor=white)](#requirements)
@@ -6,7 +6,7 @@
 [![Live Tested on AWS M1 Mac](https://img.shields.io/badge/live%20tested-AWS%20M1%20Mac%20mini%20(17%2F17%20PASS)-brightgreen)](TESTING.md)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 
-**The developer-friendly Silicon Migration Buddy for Apple's upcoming Rosetta 2 deprecation — turning an error-prone, hours-long developer migration on Mac into a few safe, reversible CLI commands.**
+**The developer-friendly Apple Silicon Migration Buddy for Apple's upcoming Rosetta 2 deprecation — turning an error-prone, hours-long developer migration on Mac into a few safe, reversible CLI commands.**
 
 Apple is phasing out general-purpose **Rosetta 2** support in **macOS 28** (with macOS 27 as the final full grace period). While Apple's built-in *Intel-based Apps* list only surfaces basic GUI `.app` bundles, developers usually have a much deeper Intel footprint hiding underneath — **Intel Homebrew (`/usr/local`)**, shell `PATH` overrides, `node`/`python`/Vagrant/Conda/`pyenv` toolchains, Universal apps inheriting Rosetta from an Intel parent process, `LaunchAgents`, and legacy plugins.
 

@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Zero-install launcher for Goodbye Rosetta (Silicon Migration Buddy).
+"""Zero-install launcher for Goodbye Rosetta (Apple Silicon Migration Buddy).
 
 Uses Apple's native /usr/bin/python3 so it keeps working cleanly even while
 migrating away from Intel Homebrew Python.

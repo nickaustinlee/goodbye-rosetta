@@ -545,7 +545,7 @@ def generate_bash_script(report: Dict[str, Any], plan: Dict[str, Any]) -> str:
         args.append("--fast")
     lines = [
         "#!/bin/bash", "set -euo pipefail",
-        "# Goodbye Rosetta (Silicon Migration Buddy). Re-scans and asks for confirmation before applying.",
+        "# Goodbye Rosetta (Apple Silicon Migration Buddy). Re-scans and asks for confirmation before applying.",
         "# Usage: bash migrate.sh [--dry-run]",
         "# Rollback quarantine enabled" if preserve else "# WARNING: permanent mode (--no-rollback)",
         "# Original plan for review. The new scan determines what will run.",
