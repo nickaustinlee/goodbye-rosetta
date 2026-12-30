@@ -6,6 +6,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 import datetime
 import json
+import os
 import re
 import plistlib
 import subprocess
@@ -118,13 +119,37 @@ def brew_package_aliases(raw: str) -> Dict[str, Dict[str, set]]:
 
 
 def qualify_leaves(names, packages) -> List[str]:
+    installed = packages["--formula"]
+    installed_set = set(installed)
     result = []
     for name in names:
-        matches = [p for p in packages["--formula"] if p == name or p.split("/")[-1] == name]
+        if name in installed_set:
+            result.append(name)
+            continue
+        matches = [p for p in installed if p.split("/")[-1] == name]
         if len(matches) != 1:
             raise ValueError(f"Missing or ambiguous installed formula {name}")
         result.append(matches[0])
     return sorted(result)
+
+
+def fs_identity(path: Path) -> Optional[Tuple[int, int]]:
+    """Return (st_dev, st_ino) for path via lstat, or None if unavailable."""
+    try:
+        info = path.lstat()
+        return (info.st_dev, info.st_ino)
+    except OSError:
+        return None
+
+
+def dirent_key(path: Path) -> Optional[Tuple[int, int, int, int, str]]:
+    """Identify a directory entry across case-only aliases while keeping hard links distinct."""
+    try:
+        info = path.lstat()
+        parent = path.parent.lstat()
+        return (parent.st_dev, parent.st_ino, info.st_dev, info.st_ino, path.name.casefold())
+    except OSError:
+        return None
 
 
 def read_plist(path: Path) -> Optional[Dict[str, Any]]:

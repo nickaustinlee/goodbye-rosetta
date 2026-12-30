@@ -2,7 +2,7 @@
 
 > **Historical note:** This security & recovery review was performed prior to renaming the project to **Goodbye Rosetta** (`goodbye-rosetta` / `src/goodbye_rosetta/`).
 
-> **Live hardware validation update (Dec 29, 2026):** The *"Remaining validation"* below has since been executed on a disposable Apple Silicon Mac (`mac2.metal`, macOS 26.7.4 / Build `25G429`) via the 17-stage integration battery in [`integration-tests/run.py`](integration-tests/run.py) (**17/17 PASS**, plus **104/104** unit tests). Four real-world issues discovered on live hardware and dogfooding (root-owned `/usr/local` quarantine/rollback, Homebrew 5.x disabled `brew bundle dump --describe`, `NOPASSWD` sudo preflight, and Homebrew 5.x interactive Ask mode / `Ctrl+C` handling) were fixed and covered by regression tests — see [`CHANGELOG.md`](CHANGELOG.md) for details.
+> **Live hardware validation update (Dec 29, 2026):** The *"Remaining validation"* below has since been executed on a disposable Apple Silicon Mac (`mac2.metal`, macOS 26.7.4 / Build `25G429`) via the 17-stage integration battery in [`integration-tests/run.py`](integration-tests/run.py) (**17/17 PASS**, plus **139/139** unit tests). Four real-world issues discovered on live hardware and dogfooding (root-owned `/usr/local` quarantine/rollback, Homebrew 5.x disabled `brew bundle dump --describe`, `NOPASSWD` sudo preflight, and Homebrew 5.x interactive Ask mode / `Ctrl+C` handling) were fixed and covered by regression tests — see [`CHANGELOG.md`](CHANGELOG.md) for details.
 
 **Version reviewed** 0.1.0, before the fixes described below.
 

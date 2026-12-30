@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime
 import ctypes
+import errno
 import fcntl
 import hashlib
 import json
@@ -19,16 +20,21 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from .utils import dirent_key
+
 DEFAULT_QUARANTINE_ROOT = Path.home() / ".goodbye-rosetta/quarantine"
 FORMAT = "goodbye-rosetta"
 ACCEPTED_FORMATS = (FORMAT, "mac-migration-buddy")
+FINGERPRINT_VERSION = 2  # v1: data fork + perms + links; v2: adds macOS ..namedfork/rsrc
+PURGE_FORMAT_VERSION = 2  # v1: stat tuple; v2: adds regular-file digests & symlink target
 INTEL_BREW_DIRS = (
     "/usr/local/Homebrew", "/usr/local/Cellar", "/usr/local/Caskroom",
     "/usr/local/var/homebrew",
 )
 INTEL_BREW_SYMLINK_PARENTS = (
-    "/usr/local/bin", "/usr/local/sbin", "/usr/local/lib", "/usr/local/include",
-    "/usr/local/share", "/usr/local/etc", "/usr/local/Frameworks", "/usr/local/opt",
+    "/usr/local/bin", "/usr/local/sbin", "/usr/local/lib", "/usr/local/libexec",
+    "/usr/local/include", "/usr/local/share", "/usr/local/etc",
+    "/usr/local/Frameworks", "/usr/local/opt",
 )
 VAGRANT_PATHS = ("/opt/vagrant", "/usr/local/bin/vagrant")
 SHELL_NAMES = (".zprofile", ".zshrc", ".bash_profile", ".zshenv", ".bashrc")
@@ -92,10 +98,70 @@ def digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def fingerprint(path: Path) -> str:
-    """Hash content and basic permissions, including empty directories and link text.
+def _rsrc_digest(item: Path) -> str:
+    """Hash a macOS resource fork (..namedfork/rsrc) when present and non-empty."""
+    if sys.platform != "darwin":
+        return ""
+    rsrc_path = os.path.join(str(item), "..namedfork", "rsrc")
+    try:
+        st = os.lstat(rsrc_path)
+    except OSError as exc:
+        if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EOPNOTSUPP, errno.EINVAL, errno.ENAMETOOLONG):
+            return ""
+        raise
+    if st.st_size <= 0:
+        return ""
+    h = hashlib.sha256()
+    fd = os.open(rsrc_path, os.O_RDONLY)
+    try:
+        while True:
+            chunk = os.read(fd, 1024 * 1024)
+            if not chunk:
+                break
+            h.update(chunk)
+    finally:
+        os.close(fd)
+    return h.hexdigest()
+
+
+def _has_resource_fork(path: Path) -> bool:
+    """Return True if path (or any regular file inside it, without following links) has a non-empty rsrc fork."""
+    if sys.platform != "darwin":
+        return False
+    try:
+        info = path.lstat()
+    except OSError:
+        return False
+    if stat.S_ISREG(info.st_mode):
+        return bool(_rsrc_digest(path))
+    if stat.S_ISDIR(info.st_mode):
+        stack = [path]
+        while stack:
+            cur = stack.pop()
+            try:
+                children = list(cur.iterdir())
+            except OSError:
+                continue
+            for child in children:
+                try:
+                    st = child.lstat()
+                except OSError:
+                    continue
+                if stat.S_ISLNK(st.st_mode):
+                    continue
+                if stat.S_ISREG(st.st_mode):
+                    if _rsrc_digest(child):
+                        return True
+                elif stat.S_ISDIR(st.st_mode):
+                    stack.append(child)
+    return False
+
+
+def fingerprint(path: Path, *, include_rsrc: bool = True) -> str:
+    """Hash content and basic permissions, including empty directories, link text, and resource forks.
 
     Frame names and values unambiguously. Never traverse symlinks or read devices.
+    Set `include_rsrc=False` ONLY when verifying pre-v2 legacy manifests that never hashed rsrc forks.
     """
     result = hashlib.sha256()
 
@@ -116,6 +182,10 @@ def fingerprint(path: Path) -> str:
                 for block in iter(lambda: stream.read(1024 * 1024), b""):
                     content.update(block)
             result.update(content.digest())
+            if include_rsrc:
+                rsrc_hex = _rsrc_digest(item)
+                if rsrc_hex:
+                    result.update(b"rsrc:" + rsrc_hex.encode() + b"\0")
         elif stat.S_ISFIFO(mode) or stat.S_ISSOCK(mode):
             # Never connect to a socket or open a pipe. Track its identity only.
             result.update(f"special:{info.st_dev}:{info.st_ino};".encode())
@@ -134,15 +204,31 @@ def _snapshot_source(src: Path) -> dict:
     return {"identity": _identity(src), "parent": _identity(src.parent), "sha256": fingerprint(src)}
 
 
-def _verify_move(move: dict, *, restored: bool, full: bool = True) -> None:
+def _verify_move(
+    move: dict,
+    *,
+    restored: bool,
+    full: bool = True,
+    allow_replacement: bool = False,
+    fingerprint_version: int = FINGERPRINT_VERSION,
+) -> None:
     src, dest = Path(move["original_path"]), Path(move["quarantine_path"])
     if restored:
         src, dest = dest, src
-    absent = not _present(src)
-    if not restored and str(src) in VAGRANT_PATHS and move.get("replacement"):
-        absent = absent or _identity(src) == move["replacement"]
+    if not _present(src):
+        absent = True
+    elif not restored and allow_replacement:
+        # A user-installed native replacement at original_path is valid for
+        # verification/purge as long as it is a distinct inode from the quarantined copy.
+        absent = _identity(src) != move["identity"]
+    elif not restored and str(src) in VAGRANT_PATHS and move.get("replacement"):
+        absent = _identity(src) == move["replacement"]
+    else:
+        absent = False
+    include_rsrc = fingerprint_version >= FINGERPRINT_VERSION
     _check(absent and _present(dest) and _identity(dest) == move["identity"]
-           and (not full or fingerprint(dest) == move["sha256"]), f"Could not verify move to {dest}")
+           and (not full or fingerprint(dest, include_rsrc=include_rsrc) == move["sha256"]),
+           f"Could not verify move to {dest}")
 
 
 def ensure_sudo(interactive_runner=None) -> int:
@@ -244,7 +330,8 @@ class QuarantineSession:
         self.manifest_path = self.session_dir / "manifest.json"
         self.dry_run = dry_run
         self.manifest: Dict[str, Any] = {
-            "application": FORMAT, "version": 2, "session_id": self.session_id,
+            "application": FORMAT, "version": 2, "fingerprint_version": FINGERPRINT_VERSION,
+            "session_id": self.session_id,
             "created_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
             "quarantine_dir": str(self.session_dir), "actions": [], "state": "active", "steps": {},
         }
@@ -293,6 +380,47 @@ class QuarantineSession:
         self.manifest["steps"][step] = status
         self.save_manifest()
 
+    def discard_if_empty(self) -> bool:
+        """Remove an empty session directory (0 actions, empty deleted/shell) so it never shadows rollback."""
+        if self.dry_run or not self.session_dir.exists() or self.manifest.get("actions"):
+            return False
+        try:
+            with _locked(self.root, private=False), _locked(self.session_dir):
+                for name in ("deleted", "shell"):
+                    sub = self.session_dir / name
+                    if sub.is_dir() and any(sub.iterdir()):
+                        return False
+                for name in ("deleted", "shell"):
+                    sub = self.session_dir / name
+                    if sub.is_dir():
+                        sub.rmdir()
+                if self.manifest_path.exists():
+                    self.manifest_path.unlink()
+                self.session_dir.rmdir()
+                return True
+        except OSError:
+            return False
+
+    def finalize_metadata_only(self) -> None:
+        """Finalize a session containing only arm_* package records (no file/shell ops) as active."""
+        if self.dry_run or not self.session_dir.exists():
+            return
+        actions = self.manifest.get("actions", [])
+        if not actions or any(
+            a.get("type") in ("shell_file", "quarantined_path", "intel_homebrew_quarantined")
+            for a in actions
+        ):
+            return
+        try:
+            with _locked(self.root, private=False), _locked(self.session_dir):
+                for step, st in list(self.manifest["steps"].items()):
+                    if st == "running":
+                        self.manifest["steps"][step] = "interrupted"
+                self.manifest["state"] = "active"
+                self.save_manifest()
+        except OSError:
+            pass
+
     def save_manifest(self) -> None:
         if not self.dry_run:
             _save(self.session_dir, self.manifest)
@@ -327,21 +455,32 @@ class QuarantineSession:
             self._append({"type": "arm_packages_installed", "formulae": formulae, "casks": casks})
 
     def _quarantine(self, paths: List[Path], kind: str, reason: str, sudo: bool,
-                    snapshots: Optional[Dict[Path, dict]] = None) -> bool:
+                    snapshots: Optional[Dict[Path, dict]] = None,
+                    verify_before_move: bool = False) -> bool:
         if not paths or self.dry_run:
             return True
         folder = self.session_dir / "deleted"
         _directory(folder)
         action_index = len(self.manifest["actions"])
         moves = []
+        seen_dirents = set()
+        seen_dir_inodes = set()
         for index, path in enumerate(paths):
             src = _canonical(path)
             _check(not sudo or str(src) in _allowed_sudo_paths(kind), f"Unexpected privileged move: {src}")
             _check(src != self.root and src not in self.root.parents and self.root not in src.parents,
                    "Quarantine and source must be separate")
+            dkey = dirent_key(src)
+            _check(dkey is not None and dkey not in seen_dirents, f"Duplicate source path: {src}")
+            seen_dirents.add(dkey)
+            st = src.lstat()
+            if stat.S_ISDIR(st.st_mode):
+                dir_id = (st.st_dev, st.st_ino)
+                _check(dir_id not in seen_dir_inodes, f"Duplicate directory source: {src}")
+                seen_dir_inodes.add(dir_id)
             dest = folder / f"{action_index:06d}-{index:06d}"
             _check(not _present(dest), f"Quarantine slot occupied: {dest}")
-            _check(src.lstat().st_dev == folder.stat().st_dev,
+            _check(st.st_dev == folder.stat().st_dev,
                    f"Use a quarantine on the same volume as {src}")
             if snapshots is not None:
                 _check(src == path, f"Source changed: {path}")
@@ -354,13 +493,25 @@ class QuarantineSession:
         self._append(action)
         for item in moves:
             src = Path(item["original_path"])
-            _check(_identity(src) == item["identity"] and _identity(src.parent) == item["parent"]
-                   and _canonical(src) == src, f"Source changed: {src}")
+            if (_identity(src) != item["identity"] or _identity(src.parent) != item["parent"]
+                    or _canonical(src) != src):
+                item["skipped_changed"] = True
+                self.save_manifest()
+                raise ValueError(f"Source changed: {src}")
+            if verify_before_move and fingerprint(src) != item["sha256"]:
+                item["skipped_changed"] = True
+                self.save_manifest()
+                raise ValueError(f"Target changed before move: {src}")
             _move(src, Path(item["quarantine_path"]), sudo)
         for item in moves:
             # applying() hashes all payloads at commit. A standalone operation
             # has no enclosing transaction and must do that check here.
-            _verify_move(item, restored=False, full=self.manifest["state"] != "applying")
+            try:
+                _verify_move(item, restored=False, full=self.manifest["state"] != "applying")
+            except (ValueError, OSError):
+                item["verification_failed"] = True
+                self.save_manifest()
+                raise
         action["pending"] = False
         self.save_manifest()
         return True
@@ -370,16 +521,37 @@ class QuarantineSession:
         if not reviewed or self.dry_run:
             return
         snapshots = {}
+        seen_dirents = set()
+        seen_dir_inodes = set()
         for path, expected in reviewed.items():
             _check(_canonical(path) == path, f"Source changed: {path}")
+            dkey = dirent_key(path)
+            _check(dkey is not None and dkey not in seen_dirents, f"Duplicate source path: {path}")
+            seen_dirents.add(dkey)
+            st = path.lstat()
+            if stat.S_ISDIR(st.st_mode):
+                dir_id = (st.st_dev, st.st_ino)
+                _check(dir_id not in seen_dir_inodes, f"Duplicate directory source: {path}")
+                seen_dir_inodes.add(dir_id)
             snapshot = _snapshot_source(path)
             _check(snapshot["sha256"] == expected, f"Target changed since inspection: {path}")
             snapshots[path] = snapshot
 
-        with self.applying():
-            self.record_step("cleanup_manual_leftovers", "running")
-            self._quarantine(list(reviewed), "quarantined_path", "Guided cleanup", False, snapshots)
-            self.record_step("cleanup_manual_leftovers", "awaiting_verification")
+        try:
+            with self.applying():
+                self.record_step("cleanup_manual_leftovers", "running")
+                self._quarantine(list(reviewed), "quarantined_path", "Guided cleanup", False,
+                                 snapshots, verify_before_move=True)
+                self.record_step("cleanup_manual_leftovers", "awaiting_verification")
+        except (OSError, ValueError, RuntimeError, KeyboardInterrupt):
+            if self.session_dir.exists():
+                self.manifest["state"] = "incomplete"
+                self.manifest["steps"]["cleanup_manual_leftovers"] = "failed"
+                try:
+                    self.save_manifest()
+                except OSError:
+                    pass
+            raise
 
     def quarantine_path(self, target: Path, requires_sudo: bool = False, reason: str = "") -> bool:
         if not _present(target):
@@ -399,6 +571,34 @@ class QuarantineSession:
                     if str(path) in VAGRANT_PATHS and _present(path):
                         move["replacement"] = _identity(path)
         self.save_manifest()
+
+    @staticmethod
+    def _links_into_dirs(link: Path, dirs: List[Path], opt_parents: set, max_hops: int = 16) -> bool:
+        """Follow a bounded symlink chain without crashing on cycles to see if it targets dirs."""
+        cur = link
+        visited = set()
+        for _ in range(max_hops):
+            key = str(cur)
+            if key in visited or not cur.is_symlink():
+                return False
+            visited.add(key)
+            try:
+                raw_target = os.readlink(cur)
+            except OSError:
+                return False
+            nxt = Path(os.path.normpath(str(cur.parent / raw_target)))
+            if any(d == nxt or d in nxt.parents for d in dirs):
+                return True
+            if any(opt in nxt.parents for opt in opt_parents):
+                try:
+                    resolved = nxt.resolve()
+                except (OSError, RuntimeError):
+                    return False
+                if any(d == resolved or d in resolved.parents for d in dirs):
+                    return True
+                return False
+            cur = nxt
+        return False
 
     def _intel_paths(self, brew_dirs, symlink_parents):
         dirs = [Path(p) for p in brew_dirs if _present(Path(p))]
@@ -424,10 +624,7 @@ class QuarantineSession:
                     link = base / name
                     if not link.is_symlink():
                         continue
-                    target = Path(os.path.normpath(str(base / os.readlink(link))))
-                    if any(opt in target.parents for opt in opt_parents):
-                        target = target.resolve()
-                    if any(d == target or d in target.parents for d in dirs):
+                    if self._links_into_dirs(link, dirs, opt_parents):
                         links.add(link)
         return sorted(links), dirs
 
@@ -519,8 +716,13 @@ def _read_session(folder: Path, root: Path) -> dict:
            and data.get("state") in ("active", "applying", "incomplete", "restoring", "conflict", "restored", "purging")
            and data.get("manifest_sha256") == _checksum(data),
            "Unrecognized or mismatched manifest.json")
+    fp_ver = data.get("fingerprint_version", 1)
+    _check(type(fp_ver) is int and fp_ver in (1, FINGERPRINT_VERSION),
+           "Unsupported fingerprint_version")
     if data["state"] == "purging":
         _check(isinstance(data.get("purge_entries"), dict), "Invalid deletion journal")
+        pf = data.get("purge_format", 1)
+        _check(type(pf) is int and pf in (1, PURGE_FORMAT_VERSION), "Unsupported purge_format")
     for name in ("shell", "deleted"):
         if data["state"] == "purging" and not _present(folder / name):
             continue
@@ -551,7 +753,9 @@ def _read_session(folder: Path, root: Path) -> dict:
                        and (not action["requires_sudo"] or str(orig) in _allowed_sudo_paths(kind))
                        and ("replacement" not in move or (kind == "quarantined_path"
                                                          and action["requires_sudo"]
-                                                         and _valid_identity(move["replacement"]))),
+                                                         and _valid_identity(move["replacement"])))
+                       and isinstance(move.get("skipped_changed", False), bool)
+                       and isinstance(move.get("verification_failed", False), bool),
                        "Invalid move paths or identity")
         elif kind == "arm_packages_installed":
             _check(all(isinstance(action[key], list) and all(isinstance(p, str) for p in action[key])
@@ -596,7 +800,16 @@ def list_quarantine_sessions(root: Path = DEFAULT_QUARANTINE_ROOT, *,
         try:
             data = _read_session(entry, root)
         except INVALID_SESSION as exc:
-            if invalid is not None and (entry / "manifest.json").exists():
+            has_manifest = (entry / "manifest.json").exists()
+            looks_like_session = (
+                entry.is_dir() and not entry.is_symlink()
+                and (
+                    (entry / "deleted").is_dir()
+                    or (entry / "shell").is_dir()
+                    or bool(re.fullmatch(r"\d{8}-\d{6}-\d{6}-[0-9a-f]{10}", entry.name))
+                )
+            )
+            if invalid is not None and (has_manifest or looks_like_session):
                 invalid.append(f"{entry}: {exc}")
             continue
         size = _dir_size_bytes(entry)
@@ -608,25 +821,41 @@ def list_quarantine_sessions(root: Path = DEFAULT_QUARANTINE_ROOT, *,
     return sessions
 
 
-def _restore_move(move: dict, sudo: bool, dry_run: bool) -> str:
+def _restore_move(
+    move: dict,
+    sudo: bool,
+    dry_run: bool,
+    *,
+    fingerprint_version: int = FINGERPRINT_VERSION,
+) -> str:
     orig = Path(move["original_path"])
     saved = Path(move["quarantine_path"])
     _check(_canonical(orig) == orig and _identity(orig.parent) == move["parent"],
            f"Destination parent changed: {orig}")
+    legacy_note = ""
     if not _present(saved):
+        if move.get("skipped_changed") and _present(orig):
+            return f"Preserved changed source (not moved): {orig}"
         # The rename either never ran or was already reversed.
         _check(_present(orig) and _identity(orig) == move["identity"],
                f"Missing original and matching quarantine item: {orig}")
-        _verify_move(move, restored=True, full=dry_run)
-        return f"Already in place: {orig}"
+        _verify_move(move, restored=True, full=dry_run, fingerprint_version=fingerprint_version)
+        if fingerprint_version < FINGERPRINT_VERSION and _has_resource_fork(orig):
+            legacy_note = f" [WARNING: legacy fingerprint v{fingerprint_version} — resource fork not covered by original digest]"
+        return f"Already in place: {orig}{legacy_note}"
     _check(_identity(saved) == move["identity"], f"Quarantined item changed: {saved}")
     _check(not _present(orig), f"Conflict at {orig}, original kept in {saved}")
     if dry_run:
-        _verify_move(move, restored=False)
-        return f"[DRY RUN] Restore {saved} -> {orig}"
+        _verify_move(move, restored=False, fingerprint_version=fingerprint_version)
+        if fingerprint_version < FINGERPRINT_VERSION and _has_resource_fork(saved):
+            legacy_note = f" [WARNING: legacy fingerprint v{fingerprint_version} — resource fork not covered by original digest]"
+        return f"[DRY RUN] Restore {saved} -> {orig}{legacy_note}"
+    _verify_move(move, restored=False, full=True, fingerprint_version=fingerprint_version)
+    if fingerprint_version < FINGERPRINT_VERSION and _has_resource_fork(saved):
+        legacy_note = f" [WARNING: legacy fingerprint v{fingerprint_version} — resource fork not covered by original digest]"
     _move(saved, orig, sudo)
-    _verify_move(move, restored=True, full=False)
-    return f"Restored {orig}"
+    _verify_move(move, restored=True, full=False, fingerprint_version=fingerprint_version)
+    return f"Restored {orig}{legacy_note}"
 
 
 def _restore_shell(action: dict, dry_run: bool) -> str:
@@ -658,14 +887,35 @@ def _restore_shell(action: dict, dry_run: bool) -> str:
     return ("[DRY RUN] " if dry_run else "") + f"{'Restore' if existed else 'Remove new file'} {target}"
 
 
-def _verify_files(manifest: dict, restored: bool) -> int:
+def _verify_files(
+    manifest: dict,
+    restored: bool,
+    *,
+    allow_replacement: bool = False,
+) -> Tuple[int, int, int]:
+    """Return `(verified_count, preserved_count, legacy_unverified_rsrc_count)`."""
     count = 0
+    preserved = 0
+    unverified_rsrc = 0
+    fp_ver = manifest.get("fingerprint_version", 1)
     for action in manifest["actions"]:
         for move in action.get("moves", []):
             original = Path(move["original_path"])
             _check(_canonical(original) == original and _identity(original.parent) == move["parent"],
                    f"Parent changed: {original}")
-            _verify_move(move, restored=restored)
+            if restored and move.get("skipped_changed") and not _present(Path(move["quarantine_path"])) and _present(original):
+                preserved += 1
+                continue
+            _verify_move(
+                move,
+                restored=restored,
+                allow_replacement=allow_replacement,
+                fingerprint_version=fp_ver,
+            )
+            if fp_ver < FINGERPRINT_VERSION:
+                dest = original if restored else Path(move["quarantine_path"])
+                if _has_resource_fork(dest):
+                    unverified_rsrc += 1
             count += 1
         if action["type"] != "shell_file":
             continue
@@ -685,7 +935,7 @@ def _verify_files(manifest: dict, restored: bool) -> int:
         if expected is not None:
             _check(stat.S_IMODE(dest.stat().st_mode) == action["mode"], f"Permissions changed: {target}")
         count += 1
-    return count
+    return count, preserved, unverified_rsrc
 
 
 def verify_quarantine_session(manifest: dict, root: Path) -> Tuple[int, str]:
@@ -700,18 +950,40 @@ def verify_quarantine_session(manifest: dict, root: Path) -> Tuple[int, str]:
             _check(restored or (manifest["state"] == "active"
                                 and not any(a.get("pending") for a in manifest["actions"])),
                    "Incomplete session. Review rollback --dry-run for recovery options.")
-            count = _verify_files(manifest, restored)
-            if not count:
+            count, preserved, unverified_rsrc = _verify_files(
+                manifest, restored, allow_replacement=not restored,
+            )
+            if not count and not preserved:
                 return 0, "Manifest verified. No file operations were recorded."
+            replaced = 0
+            if not restored:
+                for a in manifest["actions"]:
+                    for m in a.get("moves", []):
+                        if _present(Path(m["original_path"])):
+                            replaced += 1
+            preserved_note = (
+                f"; {preserved} changed source{'s' if preserved != 1 else ''} preserved in place (never moved)"
+                if preserved else ""
+            )
+            note = (f" ({replaced} original path(s) now hold a newer replacement; rollback will preserve them.)"
+                    if replaced else "")
+            fp_ver = manifest.get("fingerprint_version", 1)
+            rsrc_note = (
+                f" WARNING: Legacy fingerprint v{fp_ver} session; {unverified_rsrc} item(s) contain "
+                "macOS resource fork(s) not covered by the original digest."
+                if unverified_rsrc else ""
+            )
             return 0, (f"Verified {count} {'restored' if restored else 'applied'} file or directory "
-                       "operation(s). Services and installed packages are outside this check.")
+                       f"operation(s){preserved_note}. Services and installed packages are outside this check."
+                       f"{note}{rsrc_note}")
     except INVALID_SESSION as exc:
         return 1, f"Verification incomplete: {exc}"
 
 
-def _restore_pass(manifest: dict, preview: bool) -> Tuple[int, List[str]]:
+def _restore_pass(manifest: dict, preview: bool, *, continue_on_error: bool = False) -> Tuple[int, List[str]]:
     logs = []
     errors = 0
+    fp_ver = manifest.get("fingerprint_version", 1)
     if any(a["type"].startswith("arm_") for a in manifest["actions"]):
         logs.append("Native Homebrew and its packages remain installed.")
     for action in reversed(manifest["actions"]):
@@ -722,11 +994,11 @@ def _restore_pass(manifest: dict, preview: bool) -> Tuple[int, List[str]]:
                 if action["type"] == "shell_file":
                     logs.append(_restore_shell(action, preview))
                 else:
-                    logs.append(_restore_move(move, action["requires_sudo"], preview))
+                    logs.append(_restore_move(move, action["requires_sudo"], preview, fingerprint_version=fp_ver))
             except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
                 errors += 1
                 logs.append(f"UNRESOLVED: {exc}")
-                if not preview:
+                if not preview and not continue_on_error:
                     return errors, logs
     return errors, logs
 
@@ -744,9 +1016,13 @@ def restore_quarantine_session(manifest: Dict[str, Any], dry_run: bool = False,
             if manifest["state"] == "restored":
                 _verify_files(manifest, restored=True)
                 return 0, ["Session already restored and rechecked. No changes made."]
+            partial_batch = (
+                manifest["state"] in ("incomplete", "applying")
+                or any(a.get("pending") for a in manifest["actions"])
+            )
             # Look for conflicts across the entire session before moving any item.
             errors, logs = _restore_pass(manifest, preview=True)
-            if not dry_run and not errors:
+            if not dry_run and (not errors or partial_batch):
                 needs_sudo = any(
                     a.get("requires_sudo")
                     and any(not os.access(Path(m["original_path"]).parent, os.W_OK | os.X_OK)
@@ -757,7 +1033,7 @@ def restore_quarantine_session(manifest: Dict[str, Any], dry_run: bool = False,
                     raise RuntimeError("Could not acquire sudo before restoring protected directories.")
                 manifest["state"] = "restoring"
                 _save(folder, manifest)
-                errors, logs = _restore_pass(manifest, preview=False)
+                errors, logs = _restore_pass(manifest, preview=False, continue_on_error=partial_batch)
             if not dry_run and not errors:
                 _verify_files(manifest, restored=True)
             if not dry_run:
@@ -771,18 +1047,56 @@ def restore_quarantine_session(manifest: Dict[str, Any], dry_run: bool = False,
     return (1 if errors else 0), logs
 
 
-def _node_state(path: Path) -> list:
+def _node_state(path: Path, *, version: int = PURGE_FORMAT_VERSION) -> list:
     info = path.lstat()
     key = [info.st_dev, info.st_ino, info.st_mode, info.st_uid, info.st_gid]
     # Deleting children changes directory timestamps and link counts.
-    if not stat.S_ISDIR(info.st_mode):
+    if version < PURGE_FORMAT_VERSION:
+        if not stat.S_ISDIR(info.st_mode):
+            key.extend([info.st_size, info.st_mtime_ns])
+        return key
+    if stat.S_ISREG(info.st_mode):
+        h = hashlib.sha256()
+        with path.open("rb") as stream:
+            for block in iter(lambda: stream.read(1024 * 1024), b""):
+                h.update(block)
+        key.extend([info.st_size, info.st_mtime_ns, h.hexdigest(), _rsrc_digest(path)])
+    elif stat.S_ISLNK(info.st_mode):
+        key.append(os.readlink(path))
+    elif not stat.S_ISDIR(info.st_mode):
         key.extend([info.st_size, info.st_mtime_ns])
     return key
 
 
-def _purge_plan(folder: Path, data: dict, allow_sudo: bool) -> Tuple[dict, set]:
+def session_legacy_review_reasons(manifest: dict) -> List[str]:
+    """Return human-readable reasons a legacy pre-v2 session needs explicit review before purge."""
+    reasons: List[str] = []
+    if manifest.get("state") == "purging" and manifest.get("purge_format", 1) < PURGE_FORMAT_VERSION:
+        reasons.append(
+            f"Legacy purge journal (v{manifest.get('purge_format', 1)}) recorded stat metadata only "
+            "(no file content digests or symlink targets)."
+        )
+    fp_ver = manifest.get("fingerprint_version", 1)
+    if fp_ver < FINGERPRINT_VERSION and manifest.get("state") != "restored":
+        rsrc_count = 0
+        for action in manifest.get("actions", []):
+            for move in action.get("moves", []):
+                saved = Path(move["quarantine_path"])
+                if _present(saved) and _has_resource_fork(saved):
+                    rsrc_count += 1
+        if rsrc_count:
+            reasons.append(
+                f"Legacy fingerprint v{fp_ver} session: {rsrc_count} quarantined item(s) contain "
+                "macOS resource fork(s) not covered by the original digest."
+            )
+    return reasons
+
+
+def _purge_plan(folder: Path, data: dict, allow_sudo: bool) -> Tuple[dict, set, Dict[str, Any]]:
     """Enumerate the exact remaining payload in child-first order, without following links."""
     resume = data["state"] == "purging"
+    fp_ver = data.get("fingerprint_version", 1)
+    purge_ver = data.get("purge_format", 1) if resume else PURGE_FORMAT_VERSION
     _check(resume or data["state"] == "restored" or
            (data["state"] == "active" and not any(a.get("pending") for a in data["actions"])),
            "Incomplete operation. Resolve it with rollback before deleting this session.")
@@ -793,18 +1107,39 @@ def _purge_plan(folder: Path, data: dict, allow_sudo: bool) -> Tuple[dict, set]:
             _check(os.access(directory, os.W_OK | os.X_OK), f"Cannot delete from {directory}")
     expected = set()
     privileged = set()
+    legacy_rsrc_count = 0
     for action in data["actions"]:
-        if action["type"] == "shell_file" and action["existed_before"]:
-            path = Path(action["backup_path"])
-            if not resume:
-                _check(not path.is_symlink() and path.is_file() and digest(path.read_bytes()) == action["before"],
-                       f"Changed shell snapshot: {path}")
-            expected.add(path)
+        if action["type"] == "shell_file":
+            if action["existed_before"]:
+                path = Path(action["backup_path"])
+                if not resume:
+                    _check(not path.is_symlink() and path.is_file() and digest(path.read_bytes()) == action["before"],
+                           f"Changed shell snapshot: {path}")
+                expected.add(path)
+            if not resume and data["state"] != "restored":
+                target = Path(action["original_path"])
+                dest = shell_destination(target)
+                _check(str(dest) == action["resolved"], f"Shell symlink changed: {target}")
+                current = digest(dest.read_bytes()) if dest.exists() else None
+                expected_live = action["after"]
+                reverted = action["before"] if action["existed_before"] else None
+                _check(current in (expected_live, reverted),
+                       f"Conflict at {target}, resolve with rollback before deleting this session")
+                if current is not None:
+                    _check(stat.S_IMODE(dest.stat().st_mode) == action["mode"],
+                           f"Permissions changed: {target}")
         if data["state"] != "restored":
             for move in action.get("moves", []):
                 if not resume:
-                    _verify_move(move, restored=False)
+                    _verify_move(
+                        move,
+                        restored=False,
+                        allow_replacement=True,
+                        fingerprint_version=fp_ver,
+                    )
                 saved = Path(move["quarantine_path"])
+                if fp_ver < FINGERPRINT_VERSION and _present(saved) and _has_resource_fork(saved):
+                    legacy_rsrc_count += 1
                 expected.add(saved)
                 if action["requires_sudo"] and move["original_path"] == VAGRANT_PATHS[0]:
                     privileged.add(saved)
@@ -815,30 +1150,38 @@ def _purge_plan(folder: Path, data: dict, allow_sudo: bool) -> Tuple[dict, set]:
     entries = {}
     elevated = set()
     def visit(path: Path, vagrant: bool) -> None:
-        state = _node_state(path)
+        state_v2 = _node_state(path, version=PURGE_FORMAT_VERSION)
         key = str(path.relative_to(folder))
-        _check(state[0] == data["identity"][0], f"Refusing mounted filesystem: {path}")
+        _check(state_v2[0] == data["identity"][0], f"Refusing mounted filesystem: {path}")
         if resume:
-            _check(data["purge_entries"].get(key) == state, f"Changed or new item during purge: {path}")
+            recorded = data["purge_entries"].get(key)
+            current = _node_state(path, version=purge_ver) if purge_ver < PURGE_FORMAT_VERSION else state_v2
+            _check(recorded == current, f"Changed or new item during purge: {path}")
         flags = getattr(path.lstat(), "st_flags", 0)
         _check(not flags & (stat.UF_IMMUTABLE | stat.SF_IMMUTABLE | stat.UF_APPEND | stat.SF_APPEND),
                f"Protected item: {path}")
-        if stat.S_ISDIR(state[2]):
+        if stat.S_ISDIR(state_v2[2]):
             for child in sorted(path.iterdir()):
                 visit(child, vagrant)
         parent = path.parent.stat()
-        sticky = parent.st_mode & stat.S_ISVTX and os.getuid() not in (parent.st_uid, state[3])
+        sticky = parent.st_mode & stat.S_ISVTX and os.getuid() not in (parent.st_uid, state_v2[3])
         if sticky or not os.access(path.parent, os.W_OK | os.X_OK):
             if vagrant and parent.st_uid == 0:
                 _check(allow_sudo, "Root-owned Vagrant contents need explicit --sudo-vagrant with --session")
                 elevated.add(key)
             else:
                 raise PermissionError(f"Cannot delete contents of {path.parent}. No automatic escalation.")
-        entries[key] = state
+        entries[key] = state_v2
 
     for path in sorted(contents):
         visit(path, path in privileged)
-    return entries, elevated
+    legacy_info = {
+        "legacy_purge": resume and purge_ver < PURGE_FORMAT_VERSION,
+        "purge_format": purge_ver,
+        "fingerprint_version": fp_ver,
+        "legacy_rsrc_count": legacy_rsrc_count,
+    }
+    return entries, elevated, legacy_info
 
 
 def _delete_node(folder: Path, key: str, state: list, elevated: bool) -> None:
@@ -860,7 +1203,8 @@ def _delete_node(folder: Path, key: str, state: list, elevated: bool) -> None:
 
 def purge_quarantine_session(session_dir: Path, dry_run: bool = False, *,
                              root: Optional[Path] = None, expected: Optional[dict] = None,
-                             allow_sudo_vagrant: bool = False) -> Tuple[bool, str]:
+                             allow_sudo_vagrant: bool = False,
+                             allow_legacy_purge: bool = False) -> Tuple[bool, str]:
     """Preflight every node, journal irreversible intent, then remove recorded nodes only."""
     started = False
     try:
@@ -869,14 +1213,31 @@ def purge_quarantine_session(session_dir: Path, dry_run: bool = False, *,
             data = _read_session(session_dir, root)
             _check(expected is None or data == expected, "Session changed, review it again")
             started = data["state"] == "purging"
-            entries, elevated = _purge_plan(session_dir, data, allow_sudo_vagrant)
+            entries, elevated, legacy = _purge_plan(session_dir, data, allow_sudo_vagrant)
+            legacy_notes: List[str] = []
+            if legacy["legacy_purge"]:
+                legacy_notes.append(
+                    f"legacy purge v{legacy['purge_format']} journal lacks file content digests and symlink targets"
+                )
+            if legacy["legacy_rsrc_count"]:
+                legacy_notes.append(
+                    f"legacy fingerprint v{legacy['fingerprint_version']}: "
+                    f"{legacy['legacy_rsrc_count']} item(s) have macOS resource fork(s) not covered by original digest"
+                )
             if dry_run:
-                return True, (f"[DRY RUN] {'Resume' if started else 'Start'} deletion of {len(entries)} "
-                              f"entries ({len(elevated)} privileged): {session_dir}")
+                note = f" [LEGACY REVIEW REQUIRED: {'; '.join(legacy_notes)}]" if legacy_notes else ""
+                verb = "Resume legacy" if legacy["legacy_purge"] else ("Resume" if started else "Start")
+                return True, (f"[DRY RUN] {verb} deletion of {len(entries)} "
+                              f"entries ({len(elevated)} privileged): {session_dir}{note}")
+            if legacy_notes and not allow_legacy_purge:
+                raise ValueError(
+                    f"Explicit review required before irreversible deletion ({'; '.join(legacy_notes)}). "
+                    f"Preview with rollback delete --dry-run --session {session_dir.name} and confirm explicitly."
+                )
             if elevated and ensure_sudo() != 0:
                 raise PermissionError("Could not acquire sudo for protected Vagrant deletion.")
             if not started:
-                data.update(state="purging", purge_entries=entries)
+                data.update(state="purging", purge_format=PURGE_FORMAT_VERSION, purge_entries=entries)
                 _save(session_dir, data)
                 started = True
                 _check(_read_session(session_dir, root) == data, "Could not verify deletion journal")
