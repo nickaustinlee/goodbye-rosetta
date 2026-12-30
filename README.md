@@ -12,8 +12,17 @@ Apple is phasing out general-purpose **Rosetta 2** support in **macOS 28** (with
 
 **Goodbye Rosetta** gives you a Terraform-style **`plan` → `apply` → `cleanup` → `rollback` → `verify`** workflow with **zero third-party dependencies** (runs on Apple's built-in `/usr/bin/python3`) and **rollback quarantine enabled by default**.
 
-> **Tested on real Apple Silicon hardware:** Beyond **139 isolated unit/fault-injection tests** and **16 offline lab tests**, Goodbye Rosetta passed a **17-stage live hardware integration suite on a cloud-hosted Apple M1 Mac mini (AWS EC2 `mac2.metal`, macOS 26.7.4)** — and was dogfooded end-to-end on an Apple M4 Pro Mac migrating 137 Intel Homebrew formulae, 20,911 symlinks, and 21+ GB of legacy Intel runtimes.
-> See **[TESTING.md](TESTING.md)** for full test methods, live results, and the 4 real-world bugs caught during testing.
+---
+
+## Development & Testing Disclosure
+
+In the interest of upfront transparency: **Goodbye Rosetta was built using adversarial AI development under human direction and review.** Because a migration tool touches `/usr/local`, shell startup files, and developer toolchains, we didn't ship first-draft AI code or rely solely on mocked unit tests — we spent hours aggressively testing, breaking, and revising it on real hardware:
+
+- **Adversarial multi-AI red-teaming:** Multiple AI models independently reviewed, red-teamed, and tried to break each other's patches — filing, reproducing, and fixing **34+ edge cases and security/recovery bugs** across quarantine integrity, rollback conflict handling, shell parsing, and bundle inspection, with automated regression tests for every fix.
+- **Hours of live Cloud Mac testing:** The tool was iterated and verified over hours of live runs on a disposable **Apple M1 Mac mini (AWS EC2 `mac2.metal`, macOS 26.7.4)** via a **17-stage hardware integration battery** (real Rosetta 2, Intel & ARM64 Homebrew, root-owned `/usr/local`, `sudo`, Vagrant, Git packfiles, conflict recovery, and guided cleanup), alongside **139 isolated unit/fault-injection tests** and **16 offline lab tests**.
+- **Production Mac migration:** The finished build was validated interactively by a human to **successfully migrate a real production MacBook Pro (Apple M4 Pro)** off Rosetta-dependent software — migrating 137 Intel Homebrew formulae, 20,911 symlinks, and 21+ GB of legacy runtimes and Intel leftovers.
+
+See **[TESTING.md](TESTING.md)** for full test methods, live results, and the real-world bugs caught during testing. As with any system-level tool, always preview with `./goodbye-rosetta plan` and `--dry-run`, keep independent backups of important databases and projects, and leave rollback quarantine enabled (the default) until you've verified your setup.
 
 ---
 
@@ -216,21 +225,11 @@ Compares Intel blockers against your baseline while flagging any scanner coverag
 We didn't want to trust mocked unit tests with people's `/usr/local` or shell configs, so we built a disposable AWS EC2 Mac testing harness and tested the full lifecycle on a real **Apple M1 Mac mini (`mac2.metal`, macOS 26.7.4)**:
 
 - **139 / 139** local unit & fault-injection tests passing (also automated on `macos-latest` via GitHub Actions)
-- **17 / 17** live hardware integration stages passing on AWS EC2 Apple M1 Mac mini (126s end-to-end)
+- **17 / 17** live hardware integration stages passing on AWS EC2 Apple M1 Mac mini (127s end-to-end)
 - **4 real-world production bugs** caught and fixed across live cloud testing & real-Mac dogfooding (root-owned `/usr/local` quarantine/rollback, Homebrew 5.x `--describe` removal, `NOPASSWD` sudo preflight, and Homebrew 5.x interactive Ask mode / `Ctrl+C` handling)
+- **34+ edge cases & hardening fixes** resolved through multi-AI adversarial red-teaming and code review
 
 Read the full breakdown, stage-by-stage results, safety boundaries, and reproduction steps in **[TESTING.md](TESTING.md)** (and see **[SECURITY.md](SECURITY.md)**, **[CHANGELOG.md](CHANGELOG.md)**, and **[FINDINGS.md](FINDINGS.md)**).
-
----
-
-## Development & Testing Disclosure
-
-This project was authored with AI coding tools under human direction and review. Because a migration utility touches `/usr/local`, shell startup files, and developer toolchains, it was validated rigorously beyond mocked unit tests:
-
-- **Live cloud hardware testing:** Every migration, rollback, conflict-recovery, and cleanup workflow was tested end-to-end on a real **Apple M1 Mac mini** (AWS EC2 `mac2.metal`, macOS 26.7.4) throughout development (17/17 stages passing, alongside 139 automated unit/fault-injection tests).
-- **Real-world human validation:** The final build was validated interactively by a human on a **MacBook Pro (Apple M4 Pro)** via a real-world migration off Rosetta-dependent software (137 Intel Homebrew formulae, 20,911 symlinks, and 21+ GB of legacy runtimes and Intel leftovers).
-
-As with any system-level tool, always inspect `./goodbye-rosetta plan` and `./goodbye-rosetta apply --dry-run` first, keep independent backups of important databases and projects, and leave rollback quarantine enabled (the default) until you've verified your environment.
 
 ---
 
